@@ -1,0 +1,7 @@
+.DS_Store
+*.log
+build/
+compile_commands.json
+*.svg
+!docs/*.svg
+.claude/worktrees/
