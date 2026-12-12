@@ -82,15 +82,36 @@ opens flat instead. Tab switches; "open the shadow flat" carries the shadow acro
 
 - A mode switch in the control window: **flat** (stage 3) or **sphere**.
 - Sphere mode: an orbit camera (drag to rotate around the centre, wheel to zoom), a perspective
-  view, and a depth test. The sphere is drawn as a faint latitude/longitude grid, and the half of
-  the curve behind it is dimmed, as in the preview.
-- Controls: p, q (integer sliders), samples, "show grid", "show shadow" (the flat rose under the
-  sphere, so the link is visible).
+  view, and a depth test. The sphere itself is not drawn: its latitude/longitude grid was taken
+  out after stage 7 (the user's call). The half of the curve behind it is dimmed, as in the
+  preview.
+- Controls: p, q (integer sliders), samples. The shadow is not drawn under the sphere (the user's
+  call); its spec is shown in the panel and opens in flat mode instead.
 - The line shader grows from 2D to 3D. Flat mode uses the same shader with z = 0 and a fixed
   camera, so the code has one drawing path, not two.
 - Keys: `f` resets the camera in sphere mode and fits in flat mode.
 
-## Stage 7 — the motion itself
+## Stage 6a — colour (done)
+
+Asked for out of order, before the motion: "I also want colors". The palette is
+koch-sierpinski's, hsl(200 + 47 k, 75%, 62%), so the figures sit beside its figures, and torus-viewer
+can colour a cm figure with the same calls cm_view makes.
+
+| new | notes |
+|---|---|
+| `core/include/cm/colour.hpp`, `core/src/colour.cpp` | `Rgb`, `Hsl` (CSS Color 4, torus-viewer's `Hsl` restated), `Colouring {kSingle, kAlongT, kPerPart}`, `Parts`, `HueAt`, `ColourAt`. Pure arithmetic on t, so it is allowed in `core/` |
+| `tests/test_colour.cpp` | Hsl's reference points and wrap; ks's hue(0); along t is 200 + 360 t and seamless at t = 1; per part steps at k/n; the sphere changes part at the south pole |
+| `tools/colour_runs.hpp` | header-only, for the SVG tools: the trace cut into runs of one colour, a path each |
+
+- **Three choices**, the user's: one colour; the hue once round the wheel along t (the nearest
+  thing to ks's colour by age, and it shows which way the pen went); a ks hue per part. A part is
+  one lobe of the flat figure (its symmetry order, so the lobes repeat) or one pole-to-pole pass on
+  the sphere (2p of them).
+- `cm_svg` and `cm_sphere` take `--colour single|t|part`, default single, and without it write
+  the same bytes as before. `cm_view` has a "colour" choice in both modes, on by default (along t)
+  as ks_view's "colour by step" is.
+
+## Stage 7 — the motion itself (done)
 
 Epicycles are best shown moving: the arms turning, the pen leaving its line behind.
 
@@ -105,6 +126,12 @@ Epicycles are best shown moving: the arms turning, the pen leaving its line behi
   partial trace, added to `sphere.hpp` alongside the epicycle one.
 - Space plays and pauses, there is a speed slider, and playback loops at `t = 1`. A checkbox
   "show arms" turns off the machinery to show only the figure.
+- As built: the partial trace ends with the pen's own point, `Position(t_end)`, so the line meets
+  the pen between samples; at `t_end = 1` that is the closing point and the line is drawn as an
+  open strip. `cm_view` opens still on the whole figure (`t = 1`); play starts from 0. A `t` slider
+  scrubs (and pauses), "whole" goes back to the still figure, speed is in figures per minute.
+  Fitting uses the whole figure, so the view holds still while the pen moves. In sphere mode the
+  checkbox is "show pen": there are no arms there.
 
 ## Stage 8 — saving
 
@@ -118,9 +145,37 @@ Epicycles are best shown moving: the arms turning, the pen leaving its line behi
 
 ## Stage 9 — decoration
 
-Kept open until stages 3–8 are in use. Candidates: presets (rosettes, stars, near-circles), colour
-along the curve (hue by `t`, like ks_view's by-age colouring), line width, light/dark background
-matching `cm_svg --light`.
+Kept open until stages 3–8 are in use. Candidates: presets (rosettes, stars, near-circles), line
+width, light/dark background matching `cm_svg --light` (with a darker palette for it; stage 6a's is
+for a dark ground). Colour is stage 6a.
+
+## Stage 10 — on the song, in torus-viewer
+
+Asked for: "I want to fit musically, as in koch-sierpinski". koch-sierpinski has no music of its
+own: its figures follow a song **inside torus-viewer** (its stages 79–88), and the user chose the same
+for these. So the work is torus-viewer's, done there as one of its own stages, and this repo only
+supplies `cm::core` -- nothing audio comes here, and `core/` keeps the structural rule.
+
+- **Linking.** torus-viewer adds `../circular-motions` with `add_subdirectory` beside
+  koch-sierpinski (a `CM_SOURCE_DIR` cache path, as `KS_SOURCE_DIR`) and links `cm::core`. Our tests
+  and tools stay out, since it is not the top level.
+- **The figure.** A cm figure is a kind beside the ks build in torus-viewer's figure panel: an
+  epicycle spec, or a sphere curve drawn through its `Shadow`. It goes onto the torus by the same
+  conformal chart the ks figure uses (torus-viewer's "never the plain (u, v) chart" rule applies),
+  scaled so `Reach` fits where a ks polygon would.
+- **On the song**, `FigureMusic`'s four toggles, unchanged in meaning:
+  - *a figure per partial*, *loudness* and *pulse* act on copies (place, brightness, size), so a cm
+    figure gets them for nothing once it is a figure;
+  - *growth* needs a build-up. For ks it is the steps; here it is the pen: `tau` is how far round
+    the curve it has drawn, through stage 7's partial `Trace(e, samples, t_end)`. **So stage 7
+    comes first.**
+- **Colour.** `FigureLook::by_age` reads as stage 6a's `Colouring` for a cm figure, coloured with
+  `cm::ColourAt`, so it matches cm_view.
+- **The file.** A cm figure writes its spec (`cm::Format`) and its colouring, and every
+  configuration from before it reads back to its own bytes, as torus-viewer's figure stages do.
+
+Gating is torus-viewer's: its tests for the figure on the song, extended to a cm figure. Here, only
+that `cm::core` builds as a subproject with no warnings under torus-viewer's flags.
 
 ## Open questions
 

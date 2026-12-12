@@ -66,6 +66,25 @@ void TraceSamples() {
   CHECK_NEAR(pts[25].z, cm::Position(c, 0.25).z, 0);
 }
 
+void PartialTraceIsAPrefix() {
+  const cm::SphereCurve c{3, 7, 1.5};
+  const std::size_t n = 300;
+  const auto full = cm::Trace(c, n);
+  for (double t_end : {0.0, 0.01, 0.5, 0.77, 1.0}) {
+    const auto part = cm::Trace(c, n, t_end);
+    CHECK(!part.empty() && part.size() <= n + 1);
+    for (std::size_t i = 0; i + 1 < part.size(); i++) {
+      CHECK(part[i].x == full[i].x && part[i].y == full[i].y && part[i].z == full[i].z);
+      CHECK(static_cast<double>(i) / n < t_end);
+    }
+    CHECK(part.back().z == cm::Position(c, t_end).z);
+    CHECK(part.back().x == cm::Position(c, t_end).x);
+  }
+  CHECK(cm::Trace(c, n, 1).size() == n + 1);
+  CHECK(cm::Trace(c, n, 0).size() == 1);
+  CHECK_NEAR(cm::Trace(c, n, 0).back().z, c.radius, 1e-15);  // the pen starts at the north pole
+}
+
 }  // namespace
 
 int main() {
@@ -75,5 +94,6 @@ int main() {
   ClosesAtOne();
   ShadowIsTheViewFromAbove();
   TraceSamples();
+  PartialTraceIsAPrefix();
   return cm::test::Finish();
 }

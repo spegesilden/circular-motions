@@ -32,6 +32,16 @@ Vec2 Position(const Epicycle& e, double t);
 // not repeated; a renderer closes the path itself.
 std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples);
 
+// The curve drawn so far, from t = 0 up to the pen at `t_end` (clamped to [0, 1]): the points of
+// Trace(e, samples) with t = i / samples < t_end, then Position(e, t_end) itself, so the line ends
+// at the pen. A prefix of the full trace plus one point; at t_end = 1 that point is the closing
+// one, so this one is drawn as an open strip.
+std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples, double t_end);
+
+// The machinery at time t: the centre, then the tip of every arm in turn, arms.size() + 1 points.
+// Joint k + 1 is |radius| from joint k, and the last joint is Position(e, t).
+std::vector<Vec2> Joints(const Epicycle& e, double t);
+
 // Order of rotational symmetry: the largest k such that turning the figure by 1/k of a full turn
 // maps it onto itself. It is the gcd of the differences between the arms' frequencies (arms of
 // zero radius ignored); 0 means every arm turns at the same rate, a circle, symmetric at any angle.

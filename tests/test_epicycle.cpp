@@ -84,6 +84,46 @@ void TraceSamples() {
   CHECK_NEAR(pts[25].y, cm::Position(*e, 0.25).y, 0);
 }
 
+void JointsEndAtThePen() {
+  const auto e = cm::Parse("1:1 0.5:-7 0.25:17:0.1 0.8:3");
+  for (int i = 0; i <= 40; i++) {
+    const double t = i / 40.0;
+    const auto j = cm::Joints(*e, t);
+    CHECK(j.size() == e->arms.size() + 1);
+    CHECK(j.front().x == 0 && j.front().y == 0);
+    CHECK(j.back().x == cm::Position(*e, t).x);
+    CHECK(j.back().y == cm::Position(*e, t).y);
+    for (std::size_t k = 0; k < e->arms.size(); k++) {
+      CHECK_NEAR(std::hypot(j[k + 1].x - j[k].x, j[k + 1].y - j[k].y), e->arms[k].radius, 1e-12);
+    }
+  }
+}
+
+void PartialTraceIsAPrefix() {
+  const auto e = cm::Parse("1:1 0.5:-7 0.25:17");
+  const std::size_t n = 200;
+  const auto full = cm::Trace(*e, n);
+  for (double t_end : {0.0, 0.001, 0.005, 0.25, 0.3337, 0.999, 1.0}) {
+    const auto part = cm::Trace(*e, n, t_end);
+    // Every sample strictly before t_end, then the pen.
+    std::size_t want = 0;
+    while (want < n && static_cast<double>(want) / n < t_end) want++;
+    CHECK(part.size() == want + 1);
+    for (std::size_t i = 0; i + 1 < part.size(); i++) {
+      CHECK(part[i].x == full[i].x && part[i].y == full[i].y);
+    }
+    CHECK(part.back().x == cm::Position(*e, t_end).x);
+    CHECK(part.back().y == cm::Position(*e, t_end).y);
+  }
+  // At t_end = 1 the whole trace and the closing point; at 0 just the start.
+  CHECK(cm::Trace(*e, n, 1).size() == n + 1);
+  CHECK_NEAR(cm::Trace(*e, n, 1).back().x, full.front().x, 1e-12);
+  CHECK(cm::Trace(*e, n, 0).size() == 1);
+  // Out of range is clamped.
+  CHECK(cm::Trace(*e, n, -0.5).size() == 1);
+  CHECK(cm::Trace(*e, n, 2).size() == n + 1);
+}
+
 }  // namespace
 
 int main() {
@@ -93,5 +133,7 @@ int main() {
   Parsing();
   FormatRoundTrips();
   TraceSamples();
+  JointsEndAtThePen();
+  PartialTraceIsAPrefix();
   return cm::test::Finish();
 }

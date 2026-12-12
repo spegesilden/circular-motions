@@ -1,5 +1,6 @@
 #include "cm/epicycle.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +36,34 @@ std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples) {
   out.reserve(samples);
   for (std::size_t i = 0; i < samples; i++) {
     out.push_back(Position(e, static_cast<double>(i) / static_cast<double>(samples)));
+  }
+  return out;
+}
+
+std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples, double t_end) {
+  t_end = std::clamp(t_end, 0.0, 1.0);
+  std::vector<Vec2> out;
+  // The same t as the full Trace computes, so the prefix matches it exactly.
+  for (std::size_t i = 0; i < samples; i++) {
+    const double t = static_cast<double>(i) / static_cast<double>(samples);
+    if (!(t < t_end)) break;
+    out.push_back(Position(e, t));
+  }
+  out.push_back(Position(e, t_end));
+  return out;
+}
+
+std::vector<Vec2> Joints(const Epicycle& e, double t) {
+  std::vector<Vec2> out;
+  out.reserve(e.arms.size() + 1);
+  Vec2 p;
+  out.push_back(p);
+  // Position's sum, keeping every partial sum: the same arithmetic, so back() equals it exactly.
+  for (const Arm& a : e.arms) {
+    const double angle = kTau * (a.frequency * t + a.phase);
+    p.x += a.radius * std::cos(angle);
+    p.y += a.radius * std::sin(angle);
+    out.push_back(p);
   }
   return out;
 }

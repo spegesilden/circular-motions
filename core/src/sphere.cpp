@@ -1,5 +1,6 @@
 #include "cm/sphere.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace cm {
@@ -21,6 +22,18 @@ std::vector<Vec3> Trace(const SphereCurve& c, std::size_t samples) {
   for (std::size_t i = 0; i < samples; i++) {
     out.push_back(Position(c, static_cast<double>(i) / static_cast<double>(samples)));
   }
+  return out;
+}
+
+std::vector<Vec3> Trace(const SphereCurve& c, std::size_t samples, double t_end) {
+  t_end = std::clamp(t_end, 0.0, 1.0);
+  std::vector<Vec3> out;
+  for (std::size_t i = 0; i < samples; i++) {
+    const double t = static_cast<double>(i) / static_cast<double>(samples);
+    if (!(t < t_end)) break;
+    out.push_back(Position(c, t));
+  }
+  out.push_back(Position(c, t_end));
   return out;
 }
 

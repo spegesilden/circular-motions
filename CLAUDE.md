@@ -28,10 +28,12 @@ dependency here becomes a dependency there. Tools and tests may do file I/O.
                      project (CM_BUILD_TESTS / CM_BUILD_TOOLS), so a parent gets the library only.
     core/
       include/cm/    public headers. epicycle.hpp: chains of rotating arms (circles on circles).
+                     sphere.hpp: p/q curves on a sphere. colour.hpp: koch-sierpinski's palette
+                     along a figure, as arithmetic on t.
       src/
     tests/           check.hpp is the whole framework; one main() per test, cm_add_test().
-    tools/           cm_svg: an epicycle as SVG. cm_sphere: a sphere curve as an SVG preview or OBJ.
+    tools/           cm_svg: an epicycle as SVG (--colour). cm_sphere: a sphere curve as an SVG preview or OBJ.
                      cm_view: a sphere curve in 3D (the default) or an epicycle flat, in a
-                     window, edited live (SDL3 + epoxy; skipped without).
+                     window, edited live and played (the pen moving, arms turning) (SDL3 + epoxy; skipped without).
     third_party/     Dear ImGui, byte for byte from koch-sierpinski, for cm_view only (README.md).
     docs/            example output.

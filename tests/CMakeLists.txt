@@ -8,3 +8,4 @@ endfunction()
 
 cm_add_test(test_epicycle)    # positions, closure, symmetry order, parsing, formatting
 cm_add_test(test_sphere)      # on the sphere, poles, closure, shadow = epicycle
+cm_add_test(test_colour)      # ks palette, hue along t, a part per lobe or pass

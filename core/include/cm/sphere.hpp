@@ -34,6 +34,10 @@ Vec3 Position(const SphereCurve& c, double t);
 // the epicycle Trace).
 std::vector<Vec3> Trace(const SphereCurve& c, std::size_t samples);
 
+// The curve so far, from the north pole down to the point at `t_end` (clamped to [0, 1]): a
+// prefix of Trace(c, samples), then Position(c, t_end), as the epicycle's partial Trace.
+std::vector<Vec3> Trace(const SphereCurve& c, std::size_t samples, double t_end);
+
 // The curve seen from above the pole (its x and y, dropping z) as an epicycle: two arms of radius
 // R/2, frequencies q + p (phase -1/4) and q - p (phase +1/4). Every two-arm rose with equal radii
 // is the shadow of a sphere curve, which is how the flat figures and the sphere connect.

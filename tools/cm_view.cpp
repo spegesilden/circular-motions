@@ -11,12 +11,17 @@
 // every slider movement, without ks_view's slow-build deferral.
 //
 // Both modes draw through one line shader with a 4x4 matrix: perspective around the sphere, and
-// for the flat figure an orthographic one with z = 0. The half of the sphere curve (and grid)
+// for the flat figure an orthographic one with z = 0. The half of the sphere curve
 // facing away from the camera is dimmed in the shader, as cm_sphere's preview does.
+//
+// The pen moves: t runs from 0 to 1 and the line is drawn up to it (cm::Trace's partial form),
+// with the arms (cm::Joints) turning flat and the pen moving down the sphere. It opens still, on
+// the whole figure; space plays from the start and loops at t = 1.
 //
 // Mouse, sphere: drag to orbit, wheel to move closer. Flat: drag to pan, wheel to zoom about the
 // cursor. The wheel over a slider steps its value instead, a tenth as far with shift held.
-// Keys: f resets the camera (sphere) or fits (flat), tab switches mode, q quits.
+// Keys: space plays and pauses, f resets the camera (sphere) or fits (flat), tab switches mode,
+// q quits.
 
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
@@ -28,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include "cm/colour.hpp"
 #include "cm/epicycle.hpp"
 #include "cm/sphere.hpp"
 #include "imgui.h"
@@ -38,8 +44,6 @@ namespace {
 
 constexpr const char* kStartSpec = "1:1 0.5:-7 0.25:17";
 constexpr double kPi = 3.14159265358979323846;
-/// The shadow is drawn this far below the centre, in sphere radii: clear of the south pole.
-constexpr double kShadowDepth = 1.35;
 
 struct Vertex {
   float x, y, z, r, g, b;
@@ -96,8 +100,8 @@ struct Camera {
     view.m[13] = float(-(u.x * e.x + u.y * e.y + u.z * e.z));
     view.m[14] = float(f.x * e.x + f.y * e.y + f.z * e.z);
     view.m[15] = 1;
-    // Near and far bracket the scene: the sphere and the shadow below it.
-    const double n = std::max(0.01 * len, len - 3 * radius), fa = len + 3 * radius;
+    // Near and far bracket the sphere, with room to spare.
+    const double n = std::max(0.01 * len, len - 2 * radius), fa = len + 2 * radius;
     const double t = 1 / std::tan(fov_y / 2);
     Mat4 proj;
     proj.m[0] = float(t / aspect);
@@ -115,15 +119,17 @@ struct App {
   Mode mode = Mode::kSphere;
 
   cm::SphereCurve curve{3, 7, 1};
-  std::vector<cm::Vec3> sphere_trace;
-  std::vector<cm::Vec2> shadow_trace;
   Camera camera;
-  bool show_grid = true;
-  bool show_shadow = true;
 
   cm::Epicycle figure;
   int samples = 4000;
-  std::vector<cm::Vec2> trace;
+
+  /// The pen's time: the line is drawn from 0 up to t. 1 is the still, whole figure.
+  double t = 1;
+  bool playing = false;
+  double speed = 6;  ///< figures per minute
+  /// Flat: each arm's circle, the rods between joints, the pen. Sphere: the pen.
+  bool show_arms = true;
 
   /// The spec field's text. It follows the arms while the field is not being edited; while it is,
   /// each edit that parses replaces the arms, and one that does not leaves them and sets `error`.
@@ -140,6 +146,10 @@ struct App {
   /// Fit once after this change, whatever `auto_fit` says: a figure arriving from the sphere.
   bool fit_next = false;
 
+  /// cm/colour.hpp's: one colour, the hue along t, or a hue per lobe (flat) or pass (sphere). On
+  /// by default, as ks_view's "colour by step" is.
+  cm::Colouring colouring = cm::Colouring::kAlongT;
+
   bool redraw = true;  ///< the vertex buffer is stale
 };
 
@@ -147,18 +157,16 @@ void SyncSpec(App& app) {
   std::snprintf(app.spec, sizeof app.spec, "%s", cm::Format(app.figure).c_str());
 }
 
-void Retrace(App& app) {
-  const auto n = static_cast<std::size_t>(app.samples);
-  app.trace = cm::Trace(app.figure, n);
-  app.sphere_trace = cm::Trace(app.curve, n);
-  app.shadow_trace = cm::Trace(cm::Shadow(app.curve), n);
+/// The figure changed: the spec field follows it, and the picture is stale.
+void Changed(App& app) {
   if (!app.spec_editing) SyncSpec(app);
   app.redraw = true;
 }
 
+/// Fits the whole figure, not the part drawn so far, so the view holds still while the pen moves.
 void Fit(App& app, int width, int height) {
   double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
-  for (const cm::Vec2& p : app.trace) {
+  for (const cm::Vec2& p : cm::Trace(app.figure, static_cast<std::size_t>(app.samples))) {
     x0 = std::min(x0, p.x), y0 = std::min(y0, p.y);
     x1 = std::max(x1, p.x), y1 = std::max(y1, p.y);
   }
@@ -177,52 +185,81 @@ Mat4 FlatMatrix(const App& app, int w, int h) {
   return r;
 }
 
-/// The line being drawn: a closed loop (GL_LINE_LOOP), cm_svg's colour on black.
-void Curve(const App& app, std::vector<Vertex>& out) {
-  out.clear();
-  if (app.mode == Mode::kFlat) {
-    out.reserve(app.trace.size());
-    for (const cm::Vec2& p : app.trace)
-      out.push_back({float(p.x), float(p.y), 0, 0.95f, 0.95f, 0.95f});
-  } else {
-    out.reserve(app.sphere_trace.size());
-    for (const cm::Vec3& p : app.sphere_trace)
-      out.push_back({float(p.x), float(p.y), float(p.z), 0.95f, 0.95f, 0.95f});
+/// The colour at time t: cm_svg's #f2f2f2 for a single colour, otherwise cm::ColourAt. GL
+/// interpolates between vertices, so along t is smooth and a part's edge blends over one segment.
+cm::Rgb ColourAtT(const App& app, double t, int parts) {
+  if (app.colouring == cm::Colouring::kSingle) return {0.95, 0.95, 0.95};
+  return cm::ColourAt(app.colouring, t, parts);
+}
+
+Vertex At(cm::Vec3 p, cm::Rgb c) {
+  return {float(p.x), float(p.y), float(p.z), float(c.r), float(c.g), float(c.b)};
+}
+Vertex At(cm::Vec2 p, cm::Rgb c) { return At(cm::Vec3{p.x, p.y, 0}, c); }
+
+/// What is drawn for the current figure and time.
+struct Picture {
+  std::vector<Vertex> line;     ///< the curve so far, an open strip (GL_LINE_STRIP)
+  std::vector<Vertex> machine;  ///< arm circles and rods, segment pairs (GL_LINES)
+  std::vector<Vertex> pen;      ///< the pen, one point (GL_POINTS)
+};
+
+/// The line up to the pen, from cm::Trace's partial form: point i at t = i / n, the last at app.t.
+template <typename Point>
+void Line(const App& app, const std::vector<Point>& trace, int parts, std::vector<Vertex>& out) {
+  const auto n = static_cast<double>(app.samples);
+  out.reserve(trace.size());
+  for (std::size_t i = 0; i < trace.size(); i++) {
+    const double t = i + 1 == trace.size() ? app.t : double(i) / n;
+    out.push_back(At(trace[i], ColourAtT(app, t, parts)));
   }
 }
 
-/// The sphere's shadow, cm::Shadow traced flat, below the south pole (GL_LINE_LOOP).
-void ShadowLine(const App& app, std::vector<Vertex>& out) {
-  out.clear();
-  const float z = float(-kShadowDepth * app.curve.radius);
-  for (const cm::Vec2& p : app.shadow_trace)
-    out.push_back({float(p.x), float(p.y), z, 0.35f, 0.55f, 0.85f});
-}
-
-/// A faint latitude/longitude grid on the sphere, every 15 degrees, as segment pairs (GL_LINES).
-void Grid(double radius, std::vector<Vertex>& out) {
-  out.clear();
-  constexpr int kSteps = 120;
-  const float c = 0.3f;
-  auto at = [&](double theta, double phi) {
-    return Vertex{float(radius * std::sin(theta) * std::cos(phi)),
-                  float(radius * std::sin(theta) * std::sin(phi)), float(radius * std::cos(theta)),
-                  c, c, c * 1.15f};
-  };
-  for (int lat = 1; lat < 12; lat++) {  // circles of latitude, poles excluded
-    const double theta = lat * kPi / 12;
+void Draw(const App& app, Picture& pic) {
+  pic.line.clear(), pic.machine.clear(), pic.pen.clear();
+  const auto n = static_cast<std::size_t>(app.samples);
+  if (app.mode == Mode::kSphere) {
+    const int parts = cm::Parts(app.curve);
+    const auto trace = cm::Trace(app.curve, n, app.t);
+    Line(app, trace, parts, pic.line);
+    if (app.show_arms) pic.pen.push_back(At(trace.back(), {1, 1, 1}));
+    return;
+  }
+  const int parts = cm::Parts(app.figure);
+  const auto trace = cm::Trace(app.figure, n, app.t);
+  Line(app, trace, parts, pic.line);
+  if (!app.show_arms) return;
+  // Each arm's circle (where its tip can be, about its own base), faint, then the rods over them.
+  const auto joints = cm::Joints(app.figure, app.t);
+  constexpr int kSteps = 96;
+  const cm::Rgb faint{0.2, 0.2, 0.23}, rod{0.7, 0.7, 0.72};
+  for (std::size_t k = 0; k < app.figure.arms.size(); k++) {
+    const double r = std::abs(app.figure.arms[k].radius);
+    if (r == 0) continue;
+    const cm::Vec2 c = joints[k];
     for (int i = 0; i < kSteps; i++) {
-      out.push_back(at(theta, 2 * kPi * i / kSteps));
-      out.push_back(at(theta, 2 * kPi * (i + 1) / kSteps));
+      const double a0 = 2 * kPi * i / kSteps, a1 = 2 * kPi * (i + 1) / kSteps;
+      pic.machine.push_back(At(cm::Vec2{c.x + r * std::cos(a0), c.y + r * std::sin(a0)}, faint));
+      pic.machine.push_back(At(cm::Vec2{c.x + r * std::cos(a1), c.y + r * std::sin(a1)}, faint));
     }
   }
-  for (int lon = 0; lon < 12; lon++) {  // meridians, half circles pole to pole
-    const double phi = lon * kPi / 6;
-    for (int i = 0; i < kSteps / 2; i++) {
-      out.push_back(at(kPi * i / (kSteps / 2), phi));
-      out.push_back(at(kPi * (i + 1) / (kSteps / 2), phi));
-    }
+  for (std::size_t k = 0; k + 1 < joints.size(); k++) {
+    pic.machine.push_back(At(joints[k], rod));
+    pic.machine.push_back(At(joints[k + 1], rod));
   }
+  pic.pen.push_back(At(joints.back(), {1, 1, 1}));
+}
+
+/// The colour choice, in both modes' "view" section. Redraws without retracing.
+void ColourChoice(App& app, const char* part_name) {
+  int c = static_cast<int>(app.colouring);
+  const char* names[] = {"single", "along t", part_name};
+  ImGui::SetNextItemWidth(160);
+  if (ImGui::Combo("colour", &c, names, 3)) {
+    app.colouring = static_cast<cm::Colouring>(c);
+    app.redraw = true;
+  }
+  ImGui::SetItemTooltip("koch-sierpinski's palette: hsl(200 + 47 k, 75%%, 62%%) for part k");
 }
 
 GLuint Compile(GLenum type, const char* source) {
@@ -307,8 +344,8 @@ float WheelOnItem() {
 /// A slider that the wheel also moves, `step` per notch, or a tenth of it with shift held.
 /// Returns true when the value changed, by either.
 bool SliderDouble(const char* label, double* v, double lo, double hi, const char* format,
-                  double step) {
-  bool changed = ImGui::SliderScalar(label, ImGuiDataType_Double, v, &lo, &hi, format);
+                  double step, ImGuiSliderFlags flags = 0) {
+  bool changed = ImGui::SliderScalar(label, ImGuiDataType_Double, v, &lo, &hi, format, flags);
   if (const float notches = WheelOnItem(); notches != 0) {
     const double fine = ImGui::GetIO().KeyShift ? 0.1 : 1;
     const double next = std::clamp(*v + notches * step * fine, lo, hi);
@@ -331,6 +368,34 @@ bool SliderInt(const char* label, int* v, int lo, int hi) {
     if (next != *v) *v = next, changed = true;
   }
   return changed;
+}
+
+/// Space and the play button: from the still figure (t = 1) playing starts at the beginning.
+void PlayPause(App& app) {
+  app.playing = !app.playing;
+  if (app.playing && app.t >= 1) app.t = 0;
+  app.redraw = true;
+}
+
+/// The "motion" section, the same in both modes.
+void Motion(App& app, const char* arms_label) {
+  ImGui::SeparatorText("motion");
+  if (ImGui::Button(app.playing ? "pause" : "play", ImVec2(60, 0))) PlayPause(app);
+  ImGui::SameLine();
+  if (ImGui::Button("whole")) {  // back to the still figure
+    app.playing = false;
+    app.t = 1;
+    app.redraw = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::Checkbox(arms_label, &app.show_arms)) app.redraw = true;
+  // Taking hold of t stops the playback, so the pen stays where it is put.
+  if (SliderDouble("t", &app.t, 0, 1, "%.4f", 0.01)) {
+    app.playing = false;
+    app.redraw = true;
+  }
+  ImGui::SetItemTooltip("how far round the figure the pen has gone; 1 is the whole figure");
+  SliderDouble("speed", &app.speed, 0.5, 60, "%.1f figures/min", 1, ImGuiSliderFlags_Logarithmic);
 }
 
 /// The control window. Returns true when the figure changed, so the trace is stale.
@@ -357,9 +422,8 @@ bool Controls(App& app) {
     ImGui::SetItemTooltip("windings around the axis");
     ImGui::SeparatorText("view");
     changed |= SliderInt("samples", &app.samples, 100, 20000);
-    ImGui::Checkbox("show grid", &app.show_grid);
-    ImGui::SameLine();
-    ImGui::Checkbox("show shadow", &app.show_shadow);
+    ColourChoice(app, "per pass");
+    Motion(app, "show pen");
     ImGui::Separator();
     ImGui::TextWrapped("shadow (from above the pole): %s", cm::Format(cm::Shadow(app.curve)).c_str());
     if (ImGui::Button("open the shadow flat")) {
@@ -369,7 +433,7 @@ bool Controls(App& app) {
       changed = true;
     }
     ImGui::TextDisabled("drag to orbit, wheel to zoom, f reset view");
-    ImGui::TextDisabled("tab flat/sphere, q quit");
+    ImGui::TextDisabled("space play/pause, tab flat/sphere, q quit");
     ImGui::TextDisabled("wheel over a slider steps it");
     ImGui::End();
     return changed;
@@ -436,6 +500,8 @@ bool Controls(App& app) {
   ImGui::SeparatorText("view");
   changed |= SliderInt("samples", &app.samples, 100, 20000);
   ImGui::Checkbox("fit on change", &app.auto_fit);
+  ColourChoice(app, "per lobe");
+  Motion(app, "show arms");
 
   ImGui::Separator();
   const int order = cm::SymmetryOrder(app.figure);
@@ -445,7 +511,7 @@ bool Controls(App& app) {
     ImGui::Text("symmetry: %d-fold", order);
   ImGui::Text("reach: %.4g", cm::Reach(app.figure));
   ImGui::TextDisabled("drag to pan, wheel to zoom, f fit");
-  ImGui::TextDisabled("tab flat/sphere, q quit");
+  ImGui::TextDisabled("space play/pause, tab flat/sphere, q quit");
   ImGui::TextDisabled("wheel over a slider steps it, shift for finer");
   ImGui::End();
   return changed;
@@ -525,24 +591,32 @@ int main(int argc, char** argv) {
   const GLint eye_at = glGetUniformLocation(program, "eye");
   const GLint radius_sq_at = glGetUniformLocation(program, "radius_sq");
   const GLint back_at = glGetUniformLocation(program, "back");
-  Mesh curve, shadow, grid;
+  Mesh curve, machine, pen;
   curve.Create();
-  shadow.Create();
-  grid.Create();
-  std::vector<Vertex> vertices;
-  Grid(app.curve.radius, vertices);
-  grid.Upload(vertices);
+  machine.Create();
+  pen.Create();
+  Picture picture;
 
-  Retrace(app);
+  Changed(app);
   int w = 0, h = 0;
   SDL_GetWindowSize(window, &w, &h);
   Fit(app, w, h);
 
   bool running = true;
+  Uint64 last = SDL_GetTicksNS();
   while (running) {
-    // Nothing moves on its own: wait for something to happen rather than redraw the same picture
-    // at 60 Hz.
-    SDL_WaitEventTimeout(nullptr, 250);
+    // Paused, nothing moves on its own: wait for something to happen rather than redraw the same
+    // picture at 60 Hz. Playing, the swap's vsync paces the loop.
+    if (!app.playing) SDL_WaitEventTimeout(nullptr, 250);
+    const Uint64 now = SDL_GetTicksNS();
+    // A stall (a window drag, a slow frame) moves the pen a tenth of a second at most.
+    const double dt = std::min(double(now - last) * 1e-9, 0.1);
+    last = now;
+    if (app.playing) {
+      app.t += dt * app.speed / 60;
+      app.t -= std::floor(app.t);  // loops at t = 1
+      app.redraw = true;
+    }
     const ImGuiIO& io = ImGui::GetIO();
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -583,6 +657,7 @@ int main(int argc, char** argv) {
             else
               Fit(app, w, h);
           }
+          if (e.key.key == SDLK_SPACE) PlayPause(app);
           if (e.key.key == SDLK_TAB) {
             app.mode = app.mode == Mode::kSphere ? Mode::kFlat : Mode::kSphere;
             app.redraw = true;
@@ -604,23 +679,24 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     if (Controls(app)) {
-      Retrace(app);
+      Changed(app);
       if (app.mode == Mode::kFlat && (app.auto_fit || app.fit_next)) Fit(app, w, h);
       app.fit_next = false;
     }
     ImGui::Render();
 
     if (app.redraw) {
-      Curve(app, vertices);
-      curve.Upload(vertices);
-      ShadowLine(app, vertices);
-      shadow.Upload(vertices);
+      Draw(app, picture);
+      curve.Upload(picture.line);
+      machine.Upload(picture.machine);
+      pen.Upload(picture.pen);
       app.redraw = false;
     }
 
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window, &pw, &ph);
     glViewport(0, 0, pw, ph);
+    glPointSize(7.0f * float(pw) / float(std::max(w, 1)));  // in pixels, so scaled on a dense display
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glUseProgram(program);
@@ -633,17 +709,17 @@ int main(int argc, char** argv) {
       glUniformMatrix4fv(transform_at, 1, GL_FALSE, m.m);
       glUniform3f(eye_at, float(eye.x), float(eye.y), float(eye.z));
       glUniform1f(radius_sq_at, float(r * r));
-      glUniform1f(back_at, 1.0f);
-      if (app.show_shadow) shadow.Draw(GL_LINE_LOOP);
       glUniform1f(back_at, 0.3f);
-      if (app.show_grid) grid.Draw(GL_LINES);
-      curve.Draw(GL_LINE_LOOP);
+      curve.Draw(GL_LINE_STRIP);
+      pen.Draw(GL_POINTS);
       glDisable(GL_DEPTH_TEST);
     } else {
       const Mat4 m = FlatMatrix(app, w, h);
       glUniformMatrix4fv(transform_at, 1, GL_FALSE, m.m);
       glUniform1f(back_at, 1.0f);
-      curve.Draw(GL_LINE_LOOP);
+      machine.Draw(GL_LINES);  // under the line, so the figure reads over the machinery
+      curve.Draw(GL_LINE_STRIP);
+      pen.Draw(GL_POINTS);
     }
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     SDL_GL_SwapWindow(window);

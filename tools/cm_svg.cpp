@@ -1,10 +1,13 @@
 // Command-line front end: trace an epicycle and write it as SVG.
 //
-//     cm_svg [--samples N] [--size PX] [--stroke W] [--light] [-o out.svg] "R:F[:P] R:F[:P] ..."
+//     cm_svg [--samples N] [--size PX] [--stroke W] [--light] [--colour single|t|part] [-o out.svg]
+//            "R:F[:P] R:F[:P] ..."
 //
 // Each R:F[:P] is one arm: radius, whole-number frequency (turns per period, negative is
 // clockwise), optional starting phase in turns. Light line on black by default (--light for dark
-// on white, for print). Writes to stdout without -o.
+// on white, for print). --colour t turns the hue once around the curve, --colour part gives each
+// lobe of the symmetry its own hue (cm/colour.hpp, koch-sierpinski's palette); single is one colour
+// and the default. Writes to stdout without -o.
 
 #include <cctype>
 #include <cstdio>
@@ -12,15 +15,17 @@
 #include <string>
 
 #include "cm/epicycle.hpp"
+#include "colour_runs.hpp"
 
 namespace {
 
 void Usage() {
   std::fprintf(stderr,
-               "usage: cm_svg [--samples N] [--size PX] [--stroke W] [--light] [-o FILE] SPEC\n"
+               "usage: cm_svg [--samples N] [--size PX] [--stroke W] [--light] [--colour C] [-o FILE] SPEC\n"
                "SPEC: \"R:F[:P] ...\" radius, integer frequency, optional phase in turns\n"
                "example: cm_svg -o rose.svg \"1:1 0.5:-7 0.25:17\"\n"
-               "defaults: --samples 4000 --size 800 --stroke 1\n");
+               "--colour: single, t (hue along the curve) or part (a hue per lobe)\n"
+               "defaults: --samples 4000 --size 800 --stroke 1 --colour single\n");
 }
 
 }  // namespace
@@ -30,6 +35,7 @@ int main(int argc, char** argv) {
   long samples = 4000;
   double size = 800, stroke = 1;
   bool light = false;
+  cm::Colouring colouring = cm::Colouring::kSingle;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     const auto value = [&]() -> const char* {
@@ -43,7 +49,12 @@ int main(int argc, char** argv) {
     else if (a == "--size") size = std::atof(value());
     else if (a == "--stroke") stroke = std::atof(value());
     else if (a == "--light") light = true;
-    else if (a == "-o") out = value();
+    else if (a == "--colour") {
+      if (!cm::tools::ParseColouring(value(), &colouring)) {
+        Usage();
+        return 2;
+      }
+    } else if (a == "-o") out = value();
     else if (a == "-h" || a == "--help") { Usage(); return 0; }
     else if (!a.empty() && a[0] == '-' && !(a.size() > 1 && (std::isdigit(a[1]) || a[1] == '.'))) {
       std::fprintf(stderr, "unknown option %s\n", a.c_str());
@@ -77,16 +88,34 @@ int main(int argc, char** argv) {
   const char* fg = light ? "#111111" : "#f2f2f2";
   std::fprintf(f,
                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%g\" height=\"%g\" "
-               "viewBox=\"0 0 %g %g\">\n<rect width=\"100%%\" height=\"100%%\" fill=\"%s\"/>\n"
-               "<path fill=\"none\" stroke=\"%s\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
-               "d=\"",
-               size, size, size, size, bg, fg, stroke);
+               "viewBox=\"0 0 %g %g\">\n<rect width=\"100%%\" height=\"100%%\" fill=\"%s\"/>\n",
+               size, size, size, size, bg);
   const auto pts = cm::Trace(*e, static_cast<std::size_t>(samples));
-  for (std::size_t i = 0; i < pts.size(); i++) {
-    std::fprintf(f, "%s%.2f %.2f", i == 0 ? "M" : " L", half + pts[i].x * scale,
+  const auto point = [&](std::size_t i, bool first) {
+    std::fprintf(f, "%s%.2f %.2f", first ? "M" : " L", half + pts[i].x * scale,
                  half - pts[i].y * scale);
+  };
+  if (colouring == cm::Colouring::kSingle) {
+    // One closed path, as before colour existed: the same bytes for the same spec.
+    std::fprintf(f,
+                 "<path fill=\"none\" stroke=\"%s\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
+                 "d=\"",
+                 fg, stroke);
+    for (std::size_t i = 0; i < pts.size(); i++) point(i, i == 0);
+    std::fprintf(f, " Z\"/>\n</svg>\n");
+  } else {
+    // A path per run of one colour. Round caps hide the joins between runs. The palette is for a
+    // dark ground; on --light it is the same hues, which still read on white.
+    std::fprintf(f, "<g fill=\"none\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
+                 "stroke-linecap=\"round\">\n", stroke);
+    const cm::Rgb none{};
+    for (const auto& run : cm::tools::ColourRuns(colouring, cm::Parts(*e), pts.size(), none)) {
+      std::fprintf(f, "<path stroke=\"%s\" d=\"", cm::tools::Hex(run.colour).c_str());
+      for (std::size_t i = run.first; i <= run.last; i++) point(i % pts.size(), i == run.first);
+      std::fprintf(f, "\"/>\n");
+    }
+    std::fprintf(f, "</g>\n</svg>\n");
   }
-  std::fprintf(f, " Z\"/>\n</svg>\n");
   if (f != stdout) std::fclose(f);
   return 0;
 }

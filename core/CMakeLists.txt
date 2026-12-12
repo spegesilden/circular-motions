@@ -3,6 +3,7 @@
 add_library(cm_core STATIC
   src/epicycle.cpp
   src/sphere.cpp
+  src/colour.cpp
 )
 add_library(cm::core ALIAS cm_core)
 target_include_directories(cm_core PUBLIC include)
