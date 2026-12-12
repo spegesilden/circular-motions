@@ -1,15 +1,22 @@
-// cm_view: an epicycle in a window, edited live.
+// cm_view: a sphere curve in 3D, or an epicycle flat, in a window, edited live.
 //
-//     cm_view [SPEC]
+//     cm_view [--p P --q Q] [SPEC]
 //
-// SPEC is cm_svg's: "R:F[:P] ...", so a figure moves between the two by copying the text field.
+// It opens on the sphere (cm/sphere.hpp), at cm_sphere's --p/--q. Given a SPEC it opens flat on
+// that epicycle instead. SPEC is cm_svg's: "R:F[:P] ...", so a figure moves between the two by
+// copying the text field.
 // Shaped like koch-sierpinski's tools/ks_view (SDL3, OpenGL 3.3, Dear ImGui), so nothing here is
 // new to the sibling projects. Every point is cm::Trace's: this file only draws what the library
 // gives it and holds the controls. A trace is a few thousand cos/sin calls, so it is redone on
 // every slider movement, without ks_view's slow-build deferral.
 //
-// Mouse: drag to pan, wheel to zoom about the cursor. The wheel over a slider steps its value
-// instead, a tenth as far with shift held. Keys: f fit, q quit.
+// Both modes draw through one line shader with a 4x4 matrix: perspective around the sphere, and
+// for the flat figure an orthographic one with z = 0. The half of the sphere curve (and grid)
+// facing away from the camera is dimmed in the shader, as cm_sphere's preview does.
+//
+// Mouse, sphere: drag to orbit, wheel to move closer. Flat: drag to pan, wheel to zoom about the
+// cursor. The wheel over a slider steps its value instead, a tenth as far with shift held.
+// Keys: f resets the camera (sphere) or fits (flat), tab switches mode, q quits.
 
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
@@ -17,10 +24,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 #include "cm/epicycle.hpp"
+#include "cm/sphere.hpp"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
@@ -28,12 +37,90 @@
 namespace {
 
 constexpr const char* kStartSpec = "1:1 0.5:-7 0.25:17";
+constexpr double kPi = 3.14159265358979323846;
+/// The shadow is drawn this far below the centre, in sphere radii: clear of the south pole.
+constexpr double kShadowDepth = 1.35;
 
 struct Vertex {
-  float x, y, r, g, b;
+  float x, y, z, r, g, b;
 };
 
+/// Column-major 4x4, as torus-viewer's camera.hpp, so it goes to glUniformMatrix4fv untransposed.
+struct Mat4 {
+  float m[16] = {};
+};
+
+Mat4 Multiply(const Mat4& a, const Mat4& b) {
+  Mat4 r;
+  for (int col = 0; col < 4; col++)
+    for (int row = 0; row < 4; row++) {
+      float sum = 0;
+      for (int k = 0; k < 4; k++) sum += a.m[k * 4 + row] * b.m[col * 4 + k];
+      r.m[col * 4 + row] = sum;
+    }
+  return r;
+}
+
+/// An orbit camera looking at the centre of the sphere, +z (the pole) up. torus-viewer's, cut down.
+struct Camera {
+  double azimuth = -1.1;    ///< radians about +z
+  double elevation = 0.45;  ///< radians above the equator, clamped short of the poles
+  double distance = 5.2;    ///< in sphere radii
+  double fov_y = 0.7;       ///< radians
+
+  cm::Vec3 Eye(double radius) const {
+    const double h = distance * radius * std::cos(elevation);
+    return {h * std::cos(azimuth), h * std::sin(azimuth), distance * radius * std::sin(elevation)};
+  }
+  void Orbit(double d_azimuth, double d_elevation) {
+    azimuth = std::remainder(azimuth + d_azimuth, 2 * kPi);
+    // At the pole the view direction is parallel to up and the view basis degenerates.
+    const double limit = kPi / 2 - 0.01;
+    elevation = std::clamp(elevation + d_elevation, -limit, limit);
+  }
+  void Zoom(double notches) { distance = std::clamp(distance * std::pow(1.12, -notches), 1.6, 40.0); }
+
+  Mat4 Matrix(double radius, double aspect) const {
+    const cm::Vec3 e = Eye(radius);
+    const double len = std::sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+    const cm::Vec3 f{-e.x / len, -e.y / len, -e.z / len};
+    cm::Vec3 s{f.y, -f.x, 0};  // f x (0, 0, 1)
+    const double sl = std::hypot(s.x, s.y);
+    s = {s.x / sl, s.y / sl, 0};
+    const cm::Vec3 u{s.y * f.z - s.z * f.y, s.z * f.x - s.x * f.z, s.x * f.y - s.y * f.x};
+    Mat4 view;
+    view.m[0] = float(s.x), view.m[4] = float(s.y), view.m[8] = float(s.z);
+    view.m[1] = float(u.x), view.m[5] = float(u.y), view.m[9] = float(u.z);
+    view.m[2] = float(-f.x), view.m[6] = float(-f.y), view.m[10] = float(-f.z);
+    view.m[12] = float(-(s.x * e.x + s.y * e.y + s.z * e.z));
+    view.m[13] = float(-(u.x * e.x + u.y * e.y + u.z * e.z));
+    view.m[14] = float(f.x * e.x + f.y * e.y + f.z * e.z);
+    view.m[15] = 1;
+    // Near and far bracket the scene: the sphere and the shadow below it.
+    const double n = std::max(0.01 * len, len - 3 * radius), fa = len + 3 * radius;
+    const double t = 1 / std::tan(fov_y / 2);
+    Mat4 proj;
+    proj.m[0] = float(t / aspect);
+    proj.m[5] = float(t);
+    proj.m[10] = float((fa + n) / (n - fa));
+    proj.m[11] = -1;
+    proj.m[14] = float(2 * fa * n / (n - fa));
+    return Multiply(proj, view);
+  }
+};
+
+enum class Mode { kSphere, kFlat };
+
 struct App {
+  Mode mode = Mode::kSphere;
+
+  cm::SphereCurve curve{3, 7, 1};
+  std::vector<cm::Vec3> sphere_trace;
+  std::vector<cm::Vec2> shadow_trace;
+  Camera camera;
+  bool show_grid = true;
+  bool show_shadow = true;
+
   cm::Epicycle figure;
   int samples = 4000;
   std::vector<cm::Vec2> trace;
@@ -50,6 +137,8 @@ struct App {
   /// Nobody has panned or zoomed since the last fit, so a resize may fit again. A window manager
   /// that tiles resizes the window after it opens, and the first fit was to the size asked for.
   bool fitted = false;
+  /// Fit once after this change, whatever `auto_fit` says: a figure arriving from the sphere.
+  bool fit_next = false;
 
   bool redraw = true;  ///< the vertex buffer is stale
 };
@@ -59,7 +148,10 @@ void SyncSpec(App& app) {
 }
 
 void Retrace(App& app) {
-  app.trace = cm::Trace(app.figure, static_cast<std::size_t>(app.samples));
+  const auto n = static_cast<std::size_t>(app.samples);
+  app.trace = cm::Trace(app.figure, n);
+  app.sphere_trace = cm::Trace(app.curve, n);
+  app.shadow_trace = cm::Trace(cm::Shadow(app.curve), n);
   if (!app.spec_editing) SyncSpec(app);
   app.redraw = true;
 }
@@ -76,11 +168,61 @@ void Fit(App& app, int width, int height) {
   app.fitted = true;
 }
 
-/// The trace as one closed line, cm_svg's colour on black.
-void Geometry(const App& app, std::vector<Vertex>& lines) {
-  lines.clear();
-  lines.reserve(app.trace.size());
-  for (const cm::Vec2& p : app.trace) lines.push_back({float(p.x), float(p.y), 0.95f, 0.95f, 0.95f});
+/// The flat orthographic view: the model point (cx, cy) at the centre, `zoom` points per unit.
+Mat4 FlatMatrix(const App& app, int w, int h) {
+  const double sx = 2 * app.zoom / std::max(w, 1), sy = 2 * app.zoom / std::max(h, 1);
+  Mat4 r;
+  r.m[0] = float(sx), r.m[5] = float(sy), r.m[10] = 1, r.m[15] = 1;
+  r.m[12] = float(-app.cx * sx), r.m[13] = float(-app.cy * sy);
+  return r;
+}
+
+/// The line being drawn: a closed loop (GL_LINE_LOOP), cm_svg's colour on black.
+void Curve(const App& app, std::vector<Vertex>& out) {
+  out.clear();
+  if (app.mode == Mode::kFlat) {
+    out.reserve(app.trace.size());
+    for (const cm::Vec2& p : app.trace)
+      out.push_back({float(p.x), float(p.y), 0, 0.95f, 0.95f, 0.95f});
+  } else {
+    out.reserve(app.sphere_trace.size());
+    for (const cm::Vec3& p : app.sphere_trace)
+      out.push_back({float(p.x), float(p.y), float(p.z), 0.95f, 0.95f, 0.95f});
+  }
+}
+
+/// The sphere's shadow, cm::Shadow traced flat, below the south pole (GL_LINE_LOOP).
+void ShadowLine(const App& app, std::vector<Vertex>& out) {
+  out.clear();
+  const float z = float(-kShadowDepth * app.curve.radius);
+  for (const cm::Vec2& p : app.shadow_trace)
+    out.push_back({float(p.x), float(p.y), z, 0.35f, 0.55f, 0.85f});
+}
+
+/// A faint latitude/longitude grid on the sphere, every 15 degrees, as segment pairs (GL_LINES).
+void Grid(double radius, std::vector<Vertex>& out) {
+  out.clear();
+  constexpr int kSteps = 120;
+  const float c = 0.3f;
+  auto at = [&](double theta, double phi) {
+    return Vertex{float(radius * std::sin(theta) * std::cos(phi)),
+                  float(radius * std::sin(theta) * std::sin(phi)), float(radius * std::cos(theta)),
+                  c, c, c * 1.15f};
+  };
+  for (int lat = 1; lat < 12; lat++) {  // circles of latitude, poles excluded
+    const double theta = lat * kPi / 12;
+    for (int i = 0; i < kSteps; i++) {
+      out.push_back(at(theta, 2 * kPi * i / kSteps));
+      out.push_back(at(theta, 2 * kPi * (i + 1) / kSteps));
+    }
+  }
+  for (int lon = 0; lon < 12; lon++) {  // meridians, half circles pole to pole
+    const double phi = lon * kPi / 6;
+    for (int i = 0; i < kSteps / 2; i++) {
+      out.push_back(at(kPi * i / (kSteps / 2), phi));
+      out.push_back(at(kPi * (i + 1) / (kSteps / 2), phi));
+    }
+  }
 }
 
 GLuint Compile(GLenum type, const char* source) {
@@ -99,14 +241,19 @@ GLuint Compile(GLenum type, const char* source) {
 
 GLuint Program() {
   const GLuint vs = Compile(GL_VERTEX_SHADER, R"(#version 330 core
-layout(location = 0) in vec2 position;
+layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 colour;
-uniform vec2 centre;
-uniform vec2 scale;  // model units to clip space
+uniform mat4 transform;  // model to clip space
+uniform vec3 eye;        // the camera, in model space
+uniform float radius_sq;
+uniform float back;      // brightness on the sphere's far side; 1 leaves everything as given
 out vec3 v_colour;
 void main() {
-  gl_Position = vec4((position - centre) * scale, 0.0, 1.0);
-  v_colour = colour;
+  gl_Position = transform * vec4(position, 1.0);
+  // A point P on a sphere about the origin faces the eye E when P . (E - P) > 0, i.e.
+  // P . E > R^2. Eased over a narrow band so the change does not step along the line.
+  float facing = smoothstep(-0.03, 0.03, (dot(position, eye) - radius_sq) / radius_sq);
+  v_colour = colour * mix(back, 1.0, facing);
 })");
   const GLuint fs = Compile(GL_FRAGMENT_SHADER, R"(#version 330 core
 in vec3 v_colour;
@@ -132,10 +279,10 @@ struct Mesh {
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                          reinterpret_cast<void*>(2 * sizeof(float)));
+                          reinterpret_cast<void*>(3 * sizeof(float)));
   }
   void Upload(const std::vector<Vertex>& v) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -192,6 +339,41 @@ bool Controls(App& app) {
   ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSize(ImVec2(380, 0), ImGuiCond_FirstUseEver);
   ImGui::Begin("Circular motions");
+
+  int mode = static_cast<int>(app.mode);
+  ImGui::RadioButton("sphere (3D)", &mode, static_cast<int>(Mode::kSphere));
+  ImGui::SameLine();
+  ImGui::RadioButton("flat", &mode, static_cast<int>(Mode::kFlat));
+  if (mode != static_cast<int>(app.mode)) {
+    app.mode = static_cast<Mode>(mode);
+    changed = true;
+  }
+
+  if (app.mode == Mode::kSphere) {
+    ImGui::SeparatorText("sphere curve");
+    changed |= SliderInt("p", &app.curve.p, 1, 20);
+    ImGui::SetItemTooltip("pole-to-pole passes: north to south and back, p times");
+    changed |= SliderInt("q", &app.curve.q, -40, 40);
+    ImGui::SetItemTooltip("windings around the axis");
+    ImGui::SeparatorText("view");
+    changed |= SliderInt("samples", &app.samples, 100, 20000);
+    ImGui::Checkbox("show grid", &app.show_grid);
+    ImGui::SameLine();
+    ImGui::Checkbox("show shadow", &app.show_shadow);
+    ImGui::Separator();
+    ImGui::TextWrapped("shadow (from above the pole): %s", cm::Format(cm::Shadow(app.curve)).c_str());
+    if (ImGui::Button("open the shadow flat")) {
+      app.figure = cm::Shadow(app.curve);
+      app.mode = Mode::kFlat;
+      app.fit_next = true;
+      changed = true;
+    }
+    ImGui::TextDisabled("drag to orbit, wheel to zoom, f reset view");
+    ImGui::TextDisabled("tab flat/sphere, q quit");
+    ImGui::TextDisabled("wheel over a slider steps it");
+    ImGui::End();
+    return changed;
+  }
 
   ImGui::SeparatorText("arms");
   std::size_t remove = app.figure.arms.size();
@@ -262,7 +444,8 @@ bool Controls(App& app) {
   else
     ImGui::Text("symmetry: %d-fold", order);
   ImGui::Text("reach: %.4g", cm::Reach(app.figure));
-  ImGui::TextDisabled("drag to pan, wheel to zoom, f fit, q quit");
+  ImGui::TextDisabled("drag to pan, wheel to zoom, f fit");
+  ImGui::TextDisabled("tab flat/sphere, q quit");
   ImGui::TextDisabled("wheel over a slider steps it, shift for finer");
   ImGui::End();
   return changed;
@@ -271,18 +454,31 @@ bool Controls(App& app) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string spec = kStartSpec;
-  if (argc > 1) {
-    spec.clear();
-    for (int i = 1; i < argc; i++) spec += std::string(i > 1 ? " " : "") + argv[i];
+  App app;
+  std::string spec;
+  bool bad = false;
+  for (int i = 1; i < argc; i++) {
+    const std::string a = argv[i];
+    if ((a == "--p" || a == "--q") && i + 1 < argc) {
+      char* end = nullptr;
+      const long v = std::strtol(argv[++i], &end, 10);
+      if (*end != '\0' || (a == "--p" && v == 0)) bad = true;
+      (a == "--p" ? app.curve.p : app.curve.q) = static_cast<int>(v);
+    } else {
+      spec += (spec.empty() ? "" : " ") + a;
+    }
   }
-  const auto start = cm::Parse(spec);
-  if (!start) {
+  const auto start = cm::Parse(spec.empty() ? kStartSpec : spec);
+  if (bad || !start) {
     std::fprintf(stderr,
-                 "usage: cm_view [SPEC]\nSPEC: \"R:F[:P] ...\" as cm_svg's, default \"%s\"\n",
+                 "usage: cm_view [--p P --q Q] [SPEC]\n"
+                 "opens on the sphere curve P/Q (default 3/7); with SPEC, flat on that epicycle\n"
+                 "SPEC: \"R:F[:P] ...\" as cm_svg's, default \"%s\"\n",
                  kStartSpec);
     return 2;
   }
+  app.figure = *start;
+  if (!spec.empty()) app.mode = Mode::kFlat;
 
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -291,6 +487,7 @@ int main(int argc, char** argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);  // the sphere mode's depth test
   const SDL_WindowFlags flags =
       SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
   // Multisampling smooths the lines; a machine that will not give it still gets a window.
@@ -324,14 +521,18 @@ int main(int argc, char** argv) {
   }
 
   const GLuint program = Program();
-  const GLint centre_at = glGetUniformLocation(program, "centre");
-  const GLint scale_at = glGetUniformLocation(program, "scale");
-  Mesh lines;
-  lines.Create();
-  std::vector<Vertex> line_vertices;
+  const GLint transform_at = glGetUniformLocation(program, "transform");
+  const GLint eye_at = glGetUniformLocation(program, "eye");
+  const GLint radius_sq_at = glGetUniformLocation(program, "radius_sq");
+  const GLint back_at = glGetUniformLocation(program, "back");
+  Mesh curve, shadow, grid;
+  curve.Create();
+  shadow.Create();
+  grid.Create();
+  std::vector<Vertex> vertices;
+  Grid(app.curve.radius, vertices);
+  grid.Upload(vertices);
 
-  App app;
-  app.figure = *start;
   Retrace(app);
   int w = 0, h = 0;
   SDL_GetWindowSize(window, &w, &h);
@@ -349,14 +550,20 @@ int main(int argc, char** argv) {
       switch (e.type) {
         case SDL_EVENT_QUIT: running = false; break;
         case SDL_EVENT_MOUSE_MOTION:
-          if (!io.WantCaptureMouse && (e.motion.state & SDL_BUTTON_LMASK)) {
+          if (io.WantCaptureMouse || !(e.motion.state & SDL_BUTTON_LMASK)) break;
+          if (app.mode == Mode::kSphere) {
+            app.camera.Orbit(-e.motion.xrel * 0.008, e.motion.yrel * 0.008);
+          } else {
             app.fitted = false;
             app.cx -= e.motion.xrel / app.zoom;
             app.cy += e.motion.yrel / app.zoom;  // y is up in the model, down on screen
           }
           break;
         case SDL_EVENT_MOUSE_WHEEL:
-          if (!io.WantCaptureMouse) {
+          if (io.WantCaptureMouse) break;
+          if (app.mode == Mode::kSphere) {
+            app.camera.Zoom(e.wheel.y);
+          } else {
             // Zoom about the cursor: the model point under it stays under it.
             float mx = 0, my = 0;
             SDL_GetMouseState(&mx, &my);
@@ -370,7 +577,16 @@ int main(int argc, char** argv) {
           break;
         case SDL_EVENT_KEY_DOWN:
           if (io.WantCaptureKeyboard) break;
-          if (e.key.key == SDLK_F) Fit(app, w, h);
+          if (e.key.key == SDLK_F) {
+            if (app.mode == Mode::kSphere)
+              app.camera = Camera{};
+            else
+              Fit(app, w, h);
+          }
+          if (e.key.key == SDLK_TAB) {
+            app.mode = app.mode == Mode::kSphere ? Mode::kFlat : Mode::kSphere;
+            app.redraw = true;
+          }
           if (e.key.key == SDLK_Q || e.key.key == SDLK_ESCAPE) running = false;
           break;
         case SDL_EVENT_WINDOW_RESIZED:
@@ -389,13 +605,16 @@ int main(int argc, char** argv) {
     ImGui::NewFrame();
     if (Controls(app)) {
       Retrace(app);
-      if (app.auto_fit) Fit(app, w, h);
+      if (app.mode == Mode::kFlat && (app.auto_fit || app.fit_next)) Fit(app, w, h);
+      app.fit_next = false;
     }
     ImGui::Render();
 
     if (app.redraw) {
-      Geometry(app, line_vertices);
-      lines.Upload(line_vertices);
+      Curve(app, vertices);
+      curve.Upload(vertices);
+      ShadowLine(app, vertices);
+      shadow.Upload(vertices);
       app.redraw = false;
     }
 
@@ -403,13 +622,29 @@ int main(int argc, char** argv) {
     SDL_GetWindowSizeInPixels(window, &pw, &ph);
     glViewport(0, 0, pw, ph);
     glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glUseProgram(program);
-    glUniform2f(centre_at, float(app.cx), float(app.cy));
-    // Window points per model unit, to clip space's 2 across the window.
-    glUniform2f(scale_at, float(2 * app.zoom / std::max(w, 1)),
-                float(2 * app.zoom / std::max(h, 1)));
-    lines.Draw(GL_LINE_LOOP);
+    if (app.mode == Mode::kSphere) {
+      const double r = app.curve.radius;
+      const cm::Vec3 eye = app.camera.Eye(r);
+      const Mat4 m = app.camera.Matrix(r, double(std::max(w, 1)) / std::max(h, 1));
+      glEnable(GL_DEPTH_TEST);
+      glDepthFunc(GL_LEQUAL);
+      glUniformMatrix4fv(transform_at, 1, GL_FALSE, m.m);
+      glUniform3f(eye_at, float(eye.x), float(eye.y), float(eye.z));
+      glUniform1f(radius_sq_at, float(r * r));
+      glUniform1f(back_at, 1.0f);
+      if (app.show_shadow) shadow.Draw(GL_LINE_LOOP);
+      glUniform1f(back_at, 0.3f);
+      if (app.show_grid) grid.Draw(GL_LINES);
+      curve.Draw(GL_LINE_LOOP);
+      glDisable(GL_DEPTH_TEST);
+    } else {
+      const Mat4 m = FlatMatrix(app, w, h);
+      glUniformMatrix4fv(transform_at, 1, GL_FALSE, m.m);
+      glUniform1f(back_at, 1.0f);
+      curve.Draw(GL_LINE_LOOP);
+    }
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     SDL_GL_SwapWindow(window);
   }

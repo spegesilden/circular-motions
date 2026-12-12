@@ -75,7 +75,10 @@ the back half dimmed) and an OBJ of the curve as a polyline for f3d or Blender.
 Gating: the SVG for p/q = 3/7 seen from the top (`--tilt 90`) has the same shape as
 `cm_svg` drawing its `Shadow`.
 
-## Stage 6 — the sphere in `cm_view`, in 3D
+## Stage 6 — the sphere in `cm_view`, in 3D (done)
+
+The sphere is the mode `cm_view` opens in (`--p`/`--q`, default 3/7); a SPEC on the command line
+opens flat instead. Tab switches; "open the shadow flat" carries the shadow across as arms.
 
 - A mode switch in the control window: **flat** (stage 3) or **sphere**.
 - Sphere mode: an orbit camera (drag to rotate around the centre, wheel to zoom), a perspective

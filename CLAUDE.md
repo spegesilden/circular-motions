@@ -31,6 +31,7 @@ dependency here becomes a dependency there. Tools and tests may do file I/O.
       src/
     tests/           check.hpp is the whole framework; one main() per test, cm_add_test().
     tools/           cm_svg: an epicycle as SVG. cm_sphere: a sphere curve as an SVG preview or OBJ.
-                     cm_view: an epicycle in a window, edited live (SDL3 + epoxy; skipped without).
+                     cm_view: a sphere curve in 3D (the default) or an epicycle flat, in a
+                     window, edited live (SDL3 + epoxy; skipped without).
     third_party/     Dear ImGui, byte for byte from koch-sierpinski, for cm_view only (README.md).
     docs/            example output.
