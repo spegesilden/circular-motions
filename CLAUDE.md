@@ -30,5 +30,5 @@ dependency here becomes a dependency there. Tools and tests may do file I/O.
       include/cm/    public headers. epicycle.hpp: chains of rotating arms (circles on circles).
       src/
     tests/           check.hpp is the whole framework; one main() per test, cm_add_test().
-    tools/           cm_svg: an epicycle as SVG.
+    tools/           cm_svg: an epicycle as SVG. cm_sphere: a sphere curve as an SVG preview or OBJ.
     docs/            example output.
