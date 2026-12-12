@@ -11,7 +11,7 @@ and the library still builds with no dependencies.
 
 `cm::core` (`Position`, `Trace`, `SymmetryOrder`, `Reach`, `Parse`), `tools/cm_svg`, `test_epicycle`.
 
-## Stage 2 — vendored ImGui, optional build
+## Stage 2 — vendored ImGui, optional build (done)
 
 | new | from | notes |
 |---|---|---|
@@ -26,7 +26,7 @@ and the library still builds with no dependencies.
 Gating: a clean configure **with** and **without** SDL3 visible (`PKG_CONFIG_PATH=/nonexistent`),
 and `ctest` unchanged.
 
-## Stage 3 — `cm_view`, the still figure
+## Stage 3 — `cm_view`, the still figure (done)
 
 One file, `tools/cm_view.cpp`, shaped like `ks_view.cpp`:
 
