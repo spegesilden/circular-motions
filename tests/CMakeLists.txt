@@ -6,5 +6,5 @@ function(cm_add_test name)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-cm_add_test(test_epicycle)    # positions, closure, symmetry order, parsing
+cm_add_test(test_epicycle)    # positions, closure, symmetry order, parsing, formatting
 cm_add_test(test_sphere)      # on the sphere, poles, closure, shadow = epicycle

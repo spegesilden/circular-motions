@@ -62,6 +62,20 @@ void Parsing() {
   CHECK_NEAR(cm::Reach(*e), 3.5, 1e-15);
 }
 
+void FormatRoundTrips() {
+  CHECK(cm::Format(*cm::Parse("1:1 0.5:-7 0.25:17")) == "1:1 0.5:-7 0.25:17");
+  CHECK(cm::Format(*cm::Parse(" 1.50:3:0  0.1:-2:0.25")) == "1.5:3 0.1:-2:0.25");
+  // Values no short decimal holds still come back exactly.
+  const cm::Epicycle e{{{1.0 / 3, 4, 0.1 + 0.2}, {2e-9, -11, -0.25}, {0, 0, 0}}};
+  const auto back = cm::Parse(cm::Format(e));
+  CHECK(back && back->arms.size() == e.arms.size());
+  for (std::size_t i = 0; back && i < e.arms.size(); i++) {
+    CHECK(back->arms[i].radius == e.arms[i].radius);
+    CHECK(back->arms[i].frequency == e.arms[i].frequency);
+    CHECK(back->arms[i].phase == e.arms[i].phase);
+  }
+}
+
 void TraceSamples() {
   const auto e = cm::Parse("1:1 0.3:5");
   const auto pts = cm::Trace(*e, 100);
@@ -77,6 +91,7 @@ int main() {
   ClosesAtOne();
   SymmetryOrderMatchesTheFigure();
   Parsing();
+  FormatRoundTrips();
   TraceSamples();
   return cm::test::Finish();
 }

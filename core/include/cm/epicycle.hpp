@@ -44,4 +44,8 @@ double Reach(const Epicycle& e);
 // Example: "1:1 0.5:-7 0.25:17". Returns nothing on malformed input.
 std::optional<Epicycle> Parse(const std::string& spec);
 
+// The spec Parse reads back to the same arms, exactly: "R:F" per arm, ":P" added when the phase is
+// not 0, each number in the fewest digits that still round-trip.
+std::string Format(const Epicycle& e);
+
 }  // namespace cm

@@ -1,6 +1,7 @@
 #include "cm/epicycle.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <numeric>
 #include <sstream>
@@ -9,6 +10,14 @@ namespace cm {
 
 namespace {
 constexpr double kTau = 6.28318530717958647692;
+
+// %.15g reads well (0.1, not 0.10000000000000001); %.17g when 15 digits do not give x back.
+void AppendNumber(std::string& out, double x) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.15g", x);
+  if (std::strtod(buf, nullptr) != x) std::snprintf(buf, sizeof buf, "%.17g", x);
+  out += buf;
+}
 }  // namespace
 
 Vec2 Position(const Epicycle& e, double t) {
@@ -74,6 +83,20 @@ std::optional<Epicycle> Parse(const std::string& spec) {
   }
   if (e.arms.empty()) return std::nullopt;
   return e;
+}
+
+std::string Format(const Epicycle& e) {
+  std::string out;
+  for (const Arm& a : e.arms) {
+    if (!out.empty()) out += ' ';
+    AppendNumber(out, a.radius);
+    out += ':' + std::to_string(a.frequency);
+    if (a.phase != 0) {
+      out += ':';
+      AppendNumber(out, a.phase);
+    }
+  }
+  return out;
 }
 
 }  // namespace cm
