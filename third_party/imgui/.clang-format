@@ -1,0 +1,6 @@
+# The files in this directory are byte-identical to the upstream release they came from, which
+# is what makes updating a re-copy and a diff rather than a merge (see ../README.md). A stray
+# `clang-format -i` across the tree would destroy that silently and show up as a 40,000-line
+# diff against a library nobody here maintains.
+DisableFormat: true
+SortIncludes: Never
