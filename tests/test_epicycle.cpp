@@ -1,4 +1,7 @@
 #include <cmath>
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 
 #include "check.hpp"
 #include "cm/epicycle.hpp"
@@ -78,10 +81,34 @@ void FormatRoundTrips() {
 
 void TraceSamples() {
   const auto e = cm::Parse("1:1 0.3:5");
-  const auto pts = cm::Trace(*e, 100);
-  CHECK(pts.size() == 100);
-  CHECK_NEAR(pts[25].x, cm::Position(*e, 0.25).x, 0);
-  CHECK_NEAR(pts[25].y, cm::Position(*e, 0.25).y, 0);
+  const auto pts = cm::Trace(*e, 256);
+  CHECK(pts.size() == 256);
+  CHECK_NEAR(pts[64].x, cm::Position(*e, 0.25).x, 0);  // a multiple of kExactEvery: exact
+  CHECK_NEAR(pts[64].y, cm::Position(*e, 0.25).y, 0);
+}
+
+// The rotation between exact samples stays on Position's curve, at high frequencies and odd sample
+// counts, and every kExactEvery-th sample is Position's exactly. The bound grows with the highest
+// frequency because Position's own does: its angle 2 pi f t is rounded before the cos, which at
+// f = 1000 is already about 1.4e-12 of the reach.
+void TraceRotatesClose() {
+  for (const char* spec : {"1:1 0.5:-7 0.25:17", "1:3:0.1 0.7:-11:0.3 0.2:40 0.05:-123:0.9",
+                           "2:5", "1:1000 1:-999:0.5"}) {
+    const auto e = cm::Parse(spec);
+    for (std::size_t n : {1u, 63u, 64u, 1000u, 200003u}) {
+      const auto pts = cm::Trace(*e, n);
+      CHECK(pts.size() == n);
+      double worst = 0;
+      for (std::size_t i = 0; i < n; i++) {
+        const cm::Vec2 p = cm::Position(*e, static_cast<double>(i) / static_cast<double>(n));
+        worst = std::fmax(worst, std::fmax(std::abs(pts[i].x - p.x), std::abs(pts[i].y - p.y)));
+        if (i % cm::kExactEvery == 0) CHECK(pts[i].x == p.x && pts[i].y == p.y);
+      }
+      int fastest = 0;
+      for (const cm::Arm& a : e->arms) fastest = std::max(fastest, std::abs(a.frequency));
+      CHECK_NEAR(worst, 0, 4e-15 * cm::Reach(*e) * (1 + fastest));
+    }
+  }
 }
 
 void JointsEndAtThePen() {
@@ -133,6 +160,7 @@ int main() {
   Parsing();
   FormatRoundTrips();
   TraceSamples();
+  TraceRotatesClose();
   JointsEndAtThePen();
   PartialTraceIsAPrefix();
   return cm::test::Finish();

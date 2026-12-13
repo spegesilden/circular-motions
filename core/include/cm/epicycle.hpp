@@ -28,14 +28,19 @@ struct Epicycle {
 // Where the pen is at time t. The figure closes over t in [0, 1).
 Vec2 Position(const Epicycle& e, double t);
 
-// `samples` points evenly spaced over one period, t = i / samples. The closing point (t = 1) is
-// not repeated; a renderer closes the path itself.
+// How often a Trace takes Position's own cos and sin again: every sample with i a multiple of this
+// is Position(e, i / samples) exactly. Between them each arm is rotated on from the last sample by
+// its fixed step, which is about eight times faster and within about 1e-14 of the reach.
+inline constexpr std::size_t kExactEvery = 64;
+
+// `samples` points evenly spaced over one period, t = i / samples, by rotation (kExactEvery). The
+// closing point (t = 1) is not repeated; a renderer closes the path itself.
 std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples);
 
 // The curve drawn so far, from t = 0 up to the pen at `t_end` (clamped to [0, 1]): the points of
-// Trace(e, samples) with t = i / samples < t_end, then Position(e, t_end) itself, so the line ends
-// at the pen. A prefix of the full trace plus one point; at t_end = 1 that point is the closing
-// one, so this one is drawn as an open strip.
+// Trace(e, samples) with t = i / samples < t_end, the same numbers exactly, then Position(e, t_end)
+// itself, so the line ends at the pen. A prefix of the full trace plus one point; at t_end = 1
+// that point is the closing one, so this one is drawn as an open strip.
 std::vector<Vec2> Trace(const Epicycle& e, std::size_t samples, double t_end);
 
 // The machinery at time t: the centre, then the tip of every arm in turn, arms.size() + 1 points.

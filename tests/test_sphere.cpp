@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -61,9 +62,33 @@ void ShadowIsTheViewFromAbove() {
 
 void TraceSamples() {
   const cm::SphereCurve c{3, 7, 1};
-  const auto pts = cm::Trace(c, 100);
-  CHECK(pts.size() == 100);
-  CHECK_NEAR(pts[25].z, cm::Position(c, 0.25).z, 0);
+  const auto pts = cm::Trace(c, 256);
+  CHECK(pts.size() == 256);
+  CHECK_NEAR(pts[64].z, cm::Position(c, 0.25).z, 0);  // a multiple of kExactEvery: exact
+}
+
+// As the epicycle's: close everywhere, by a bound that grows with the faster of p and q, and exact
+// every kExactEvery samples.
+void TraceRotatesClose() {
+  for (const cm::SphereCurve c : {cm::SphereCurve{3, 7, 1}, cm::SphereCurve{1, 12, 2.5},
+                                  cm::SphereCurve{-4, 9, 1}, cm::SphereCurve{97, 300, 1}}) {
+    for (std::size_t n : {1u, 63u, 64u, 1000u, 200003u}) {
+      const auto pts = cm::Trace(c, n);
+      CHECK(pts.size() == n);
+      double worst = 0;
+      for (std::size_t i = 0; i < n; i++) {
+        const cm::Vec3 p = cm::Position(c, static_cast<double>(i) / static_cast<double>(n));
+        worst = std::fmax(worst, std::fmax(std::abs(pts[i].x - p.x),
+                                           std::fmax(std::abs(pts[i].y - p.y),
+                                                     std::abs(pts[i].z - p.z))));
+        if (i % cm::kExactEvery == 0) {
+          CHECK(pts[i].x == p.x && pts[i].y == p.y && pts[i].z == p.z);
+        }
+      }
+      const int fastest = std::max(std::abs(c.p), std::abs(c.q));
+      CHECK_NEAR(worst, 0, 4e-15 * c.radius * (1 + fastest));
+    }
+  }
 }
 
 void PartialTraceIsAPrefix() {
@@ -94,6 +119,7 @@ int main() {
   ClosesAtOne();
   ShadowIsTheViewFromAbove();
   TraceSamples();
+  TraceRotatesClose();
   PartialTraceIsAPrefix();
   return cm::test::Finish();
 }

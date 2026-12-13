@@ -9,8 +9,9 @@
 // "The one structural rule"). Built, like io/, only beside the tools and tests. Without nvcc the
 // library still builds, as a stub whose Available() says why, so callers need no #ifdef.
 //
-// The points match the CPU's to within a few units in the last place: the same formulas in the
-// same order, with fused multiply-add turned off, so only CUDA's cos and sin differ from libm's.
+// The points match the CPU's to within a few units in the last place: the same arithmetic in the
+// same order -- runs of cm::kExactEvery samples, each started from Position's cos and sin and
+// rotated on -- with fused multiply-add turned off, so only CUDA's cos and sin differ from libm's.
 // After the writers round to 2 (SVG) or 9 (OBJ) digits the files are, in practice, the same bytes.
 
 #include <cstddef>

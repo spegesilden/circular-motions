@@ -30,8 +30,8 @@ struct SphereCurve {
 // Where the point is at time t. The curve closes over t in [0, 1).
 Vec3 Position(const SphereCurve& c, double t);
 
-// `samples` points evenly spaced over one period, t = i / samples, closing point not repeated (as
-// the epicycle Trace).
+// `samples` points evenly spaced over one period, t = i / samples, closing point not repeated, by
+// rotation of theta and phi with Position's own every kExactEvery samples (as the epicycle Trace).
 std::vector<Vec3> Trace(const SphereCurve& c, std::size_t samples);
 
 // The curve so far, from the north pole down to the point at `t_end` (clamped to [0, 1]): a

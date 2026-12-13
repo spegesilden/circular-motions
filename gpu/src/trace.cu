@@ -1,8 +1,9 @@
 // cm/gpu.hpp on CUDA. The kernels are plain CUDA C -- C structs, raw pointers, one thread per
 // sample -- and below them a thin host side turns cm's types into those and back.
 //
-// Each kernel is the CPU's formula from core/src (epicycle.cpp, sphere.cpp) term for term, in the
-// same order. The file is built with --fmad=false (gpu/CMakeLists.txt): a fused a * b + c rounds
+// Each kernel is the CPU's arithmetic from core/src (epicycle.cpp, sphere.cpp) term for term, in
+// the same order: a thread takes one run of CM_EXACT_EVERY samples (cm::kExactEvery), starts it
+// from Position's own cos and sin and rotates each angle on by its fixed step, as TraceInto does. The file is built with --fmad=false (gpu/CMakeLists.txt): a fused a * b + c rounds
 // once where the CPU rounds twice, and the points would drift from cm::Trace's for no gain.
 
 #include <cuda_runtime.h>
@@ -22,40 +23,65 @@ typedef struct {
   double phase;
 } CmArm;
 
-/* Pen position at t = i / samples for every i, written as x, y pairs. */
+#define CM_EXACT_EVERY 64ULL /* cm::kExactEvery, checked against it below */
+
+/* Pen position at t = i / samples for every i, written as x, y pairs. A thread per run; the arms
+   are the outer loop, each adding its term to the run's points in arm order, so every point is
+   summed 0 + arm 0 + arm 1 + ... as the CPU sums it, with no per-arm state to keep. */
 __global__ void CmEpicycleKernel(const CmArm* arms, int n_arms, unsigned long long samples,
                                  double* out) {
+  const unsigned long long runs = (samples + CM_EXACT_EVERY - 1) / CM_EXACT_EVERY;
   const unsigned long long stride = (unsigned long long)gridDim.x * blockDim.x;
-  for (unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-       i < samples; i += stride) {
-    const double t = (double)i / (double)samples;
-    double x = 0, y = 0;
+  for (unsigned long long run = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+       run < runs; run += stride) {
+    const unsigned long long first = run * CM_EXACT_EVERY;
+    const unsigned long long last = first + CM_EXACT_EVERY < samples ? first + CM_EXACT_EVERY
+                                                                     : samples;
+    for (unsigned long long i = first; i < last; i++) out[2 * i] = out[2 * i + 1] = 0;
     for (int k = 0; k < n_arms; k++) {
-      const double angle = CM_TAU * (arms[k].frequency * t + arms[k].phase);
-      double s, c;
-      sincos(angle, &s, &c);
-      x += arms[k].radius * c;
-      y += arms[k].radius * s;
+      double step_s, step_c, s, c;
+      sincos(CM_TAU * arms[k].frequency / (double)samples, &step_s, &step_c);
+      sincos(CM_TAU * (arms[k].frequency * ((double)first / (double)samples) + arms[k].phase), &s,
+             &c);
+      for (unsigned long long i = first; i < last; i++) {
+        out[2 * i] += arms[k].radius * c;
+        out[2 * i + 1] += arms[k].radius * s;
+        const double next_c = c * step_c - s * step_s;
+        s = s * step_c + c * step_s;
+        c = next_c;
+      }
     }
-    out[2 * i] = x;
-    out[2 * i + 1] = y;
   }
 }
 
 /* The p/q curve on a sphere of radius r at t = i / samples, written as x, y, z triples. */
 __global__ void CmSphereKernel(int p, int q, double r, unsigned long long samples, double* out) {
+  const unsigned long long runs = (samples + CM_EXACT_EVERY - 1) / CM_EXACT_EVERY;
   const unsigned long long stride = (unsigned long long)gridDim.x * blockDim.x;
-  for (unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-       i < samples; i += stride) {
-    const double t = (double)i / (double)samples;
-    const double theta = CM_TAU * p * t;
-    const double phi = CM_TAU * q * t;
+  const double n = (double)samples;
+  double dt_s, dt_c, dp_s, dp_c;
+  sincos(CM_TAU * p / n, &dt_s, &dt_c);
+  sincos(CM_TAU * q / n, &dp_s, &dp_c);
+  for (unsigned long long run = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+       run < runs; run += stride) {
+    const unsigned long long first = run * CM_EXACT_EVERY;
+    const unsigned long long last = first + CM_EXACT_EVERY < samples ? first + CM_EXACT_EVERY
+                                                                     : samples;
+    const double t = (double)first / n;
     double st, ct, sp, cp;
-    sincos(theta, &st, &ct);
-    sincos(phi, &sp, &cp);
-    out[3 * i] = r * st * cp;
-    out[3 * i + 1] = r * st * sp;
-    out[3 * i + 2] = r * ct;
+    sincos(CM_TAU * p * t, &st, &ct);
+    sincos(CM_TAU * q * t, &sp, &cp);
+    for (unsigned long long i = first; i < last; i++) {
+      out[3 * i] = r * st * cp;
+      out[3 * i + 1] = r * st * sp;
+      out[3 * i + 2] = r * ct;
+      const double next_ct = ct * dt_c - st * dt_s;
+      st = st * dt_c + ct * dt_s;
+      ct = next_ct;
+      const double next_cp = cp * dp_c - sp * dp_s;
+      sp = sp * dp_c + cp * dp_s;
+      cp = next_cp;
+    }
   }
 }
 
@@ -68,6 +94,7 @@ namespace {
 // that many doubles.
 static_assert(sizeof(Vec2) == 2 * sizeof(double) && std::is_standard_layout_v<Vec2>);
 static_assert(sizeof(Vec3) == 3 * sizeof(double) && std::is_standard_layout_v<Vec3>);
+static_assert(CM_EXACT_EVERY == kExactEvery, "the kernels' runs are core's");
 
 constexpr int kThreads = 256;
 
@@ -77,9 +104,11 @@ bool Fail(cudaError_t status, const char* what, std::string* error) {
   return false;
 }
 
-/// A grid of enough blocks for `samples` threads, capped: the kernels stride past the cap.
+/// A grid of enough blocks for a thread per run of kExactEvery samples, capped: the kernels stride
+/// past the cap.
 unsigned Blocks(std::size_t samples) {
-  const std::size_t blocks = (samples + kThreads - 1) / kThreads;
+  const std::size_t runs = (samples + kExactEvery - 1) / kExactEvery;
+  const std::size_t blocks = (runs + kThreads - 1) / kThreads;
   return static_cast<unsigned>(blocks < 65535 ? blocks : 65535);
 }
 
