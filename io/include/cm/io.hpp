@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include "cm/colour.hpp"
 #include "cm/epicycle.hpp"
@@ -39,12 +40,19 @@ struct SphereSvg {
 /// Reach(e) must be positive.
 std::string Svg(const Epicycle& e, const FlatSvg& settings = {});
 
+/// The same, drawn from a trace already made: `points` as Trace(e, n) gives it (or cm::gpu's
+/// Trace, cm/gpu.hpp), and settings.samples unused -- the number of points is the sample count.
+std::string Svg(const Epicycle& e, const std::vector<Vec2>& points, const FlatSvg& settings = {});
+
 /// The sphere curve as an SVG preview: the back half dimmed, then the sphere's outline, then the
 /// front. At tilt 90 it is the curve's Shadow, point for point as Svg(Shadow(c)) draws it.
 std::string Svg(const SphereCurve& c, const SphereSvg& settings = {});
+std::string Svg(const SphereCurve& c, const std::vector<Vec3>& points,
+                const SphereSvg& settings = {});  ///< from a trace already made, as the flat one
 
 /// The sphere curve as an OBJ: `samples` vertices and one closed polyline through them, z up.
 std::string Obj(const SphereCurve& c, std::size_t samples = 4000);
+std::string Obj(const SphereCurve& c, const std::vector<Vec3>& points);  ///< from a trace made
 
 /// --colour's values: "single", "t" (the hue along t), "part" (a hue per lobe or pass).
 bool ParseColouring(const std::string& name, Colouring* out);

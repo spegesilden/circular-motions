@@ -26,6 +26,8 @@
 // "save" writes the whole figure through cm_io (cm/io.hpp), the same bytes cm_svg or cm_sphere
 // writes for the same settings: flat as an SVG, the sphere as cm_sphere's orthographic preview from
 // the camera's direction, or as an OBJ. An existing file is replaced only on a second click.
+// "on the GPU" makes the saved file's points on the graphics card (cm/gpu.hpp, CUDA), as the
+// tools' --gpu; the picture on screen is always the CPU's trace.
 
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
@@ -38,6 +40,7 @@
 #include <vector>
 
 #include "cm/colour.hpp"
+#include "cm/gpu.hpp"
 #include "cm/epicycle.hpp"
 #include "cm/io.hpp"
 #include "cm/sphere.hpp"
@@ -163,6 +166,10 @@ struct App {
   std::string replace;
   std::string saved;  ///< what the last save did, shown under the buttons
   bool save_failed = false;
+  /// Save's points from the graphics card. `gpu` is the card's name, or why there is none.
+  bool save_on_gpu = false;
+  std::string gpu;  // before have_gpu, which writes it
+  bool have_gpu = cm::gpu::Available(&gpu);
 };
 
 void SyncSpec(App& app) {
@@ -398,25 +405,38 @@ const char* ColourName(cm::Colouring c) {
 /// Writes the whole figure (not the part drawn so far) to `path`, refusing to replace a file
 /// unless it is the one refused last time.
 void Save(App& app, const std::string& path, bool obj) {
-  std::string text;
+  std::string text, error;
   const auto n = static_cast<std::size_t>(app.samples);
+  const bool gpu = app.save_on_gpu && app.have_gpu;
+  const auto failed = [&] {
+    app.saved = error;
+    app.save_failed = true;
+    app.replace.clear();
+  };
   if (app.mode == Mode::kFlat) {
+    std::vector<cm::Vec2> points;
+    if (!gpu) points = cm::Trace(app.figure, n);
+    else if (!cm::gpu::Trace(app.figure, n, &points, &error)) return failed();
     cm::io::FlatSvg s;
     s.samples = n;
     s.colouring = app.colouring;
-    text = cm::io::Svg(app.figure, s);
-  } else if (obj) {
-    text = cm::io::Obj(app.curve, n);
+    text = cm::io::Svg(app.figure, points, s);
   } else {
-    cm::io::SphereSvg s;
-    s.samples = n;
-    s.colouring = app.colouring;
-    s.tilt = app.camera.elevation * 180 / kPi;
-    s.azimuth = app.camera.azimuth * 180 / kPi;
-    text = cm::io::Svg(app.curve, s);
+    std::vector<cm::Vec3> points;
+    if (!gpu) points = cm::Trace(app.curve, n);
+    else if (!cm::gpu::Trace(app.curve, n, &points, &error)) return failed();
+    if (obj) {
+      text = cm::io::Obj(app.curve, points);
+    } else {
+      cm::io::SphereSvg s;
+      s.samples = n;
+      s.colouring = app.colouring;
+      s.tilt = app.camera.elevation * 180 / kPi;
+      s.azimuth = app.camera.azimuth * 180 / kPi;
+      text = cm::io::Svg(app.curve, points, s);
+    }
   }
   const auto overwrite = path == app.replace ? cm::io::Overwrite::kAllow : cm::io::Overwrite::kRefuse;
-  std::string error;
   switch (cm::io::WriteFile(path, text, overwrite, &error)) {
     case cm::io::Written::kOk:
       app.saved = (overwrite == cm::io::Overwrite::kAllow ? "replaced " : "saved ") + path;
@@ -429,9 +449,7 @@ void Save(App& app, const std::string& path, bool obj) {
       app.replace = path;
       break;
     case cm::io::Written::kFailed:
-      app.saved = error;
-      app.save_failed = true;
-      app.replace.clear();
+      failed();
       break;
   }
 }
@@ -459,6 +477,14 @@ void SaveSection(App& app) {
     ImGui::SetItemTooltip("the curve as a polyline, for f3d or Blender; no colour");
   }
   ImGui::EndDisabled();
+  ImGui::BeginDisabled(!app.have_gpu);
+  ImGui::Checkbox("on the GPU", &app.save_on_gpu);
+  ImGui::EndDisabled();
+  if (app.have_gpu)
+    ImGui::SetItemTooltip("the saved file's points made on %s (CUDA), as the tools' --gpu",
+                          app.gpu.c_str());
+  else
+    ImGui::SetItemTooltip("%s", app.gpu.c_str());
   if (!app.saved.empty()) {
     const ImVec4 colour = app.save_failed ? ImVec4(1, 0.5f, 0.4f, 1) : ImVec4(0.6f, 0.9f, 0.6f, 1);
     ImGui::PushTextWrapPos(0);

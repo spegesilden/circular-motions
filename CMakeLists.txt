@@ -23,9 +23,30 @@ option(CM_BUILD_TOOLS "Build the circular-motions command-line tools" ${CM_TOP_L
 
 add_subdirectory(core)
 
-# The figures as files, for the tools and tests; a parent project does not get it.
+# The figures as files, and the trace on the GPU, for the tools and tests; a parent project gets
+# neither. CUDA is optional: without nvcc (or with -DCM_GPU=OFF) gpu/ builds as a stub.
 if(CM_BUILD_TOOLS OR CM_BUILD_TESTS)
   add_subdirectory(io)
+  option(CM_GPU "Trace on an NVIDIA GPU (CUDA) when nvcc is found" ON)
+  set(CM_HAVE_CUDA OFF)
+  if(CM_GPU)
+    include(CheckLanguage)
+    check_language(CUDA)
+    if(CMAKE_CUDA_COMPILER)
+      # This machine's card unless told otherwise; "native" needs CMake 3.24 and a GPU at build time.
+      if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+        set(CMAKE_CUDA_ARCHITECTURES native)
+      endif()
+      enable_language(CUDA)
+      set(CMAKE_CUDA_STANDARD 17)
+      set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+      set(CM_HAVE_CUDA ON)
+    endif()
+  endif()
+  if(NOT CM_HAVE_CUDA)
+    message(STATUS "cm_gpu is a stub: no CUDA compiler (or CM_GPU off); --gpu will say so")
+  endif()
+  add_subdirectory(gpu)
 endif()
 
 if(CM_BUILD_TOOLS)

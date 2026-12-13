@@ -11,6 +11,12 @@ rotational symmetry is the gcd of the differences between frequencies: 1, -7 and
 
 ![example](docs/example.svg)
 
+## On the graphics card
+
+With CUDA installed (nvcc found by CMake), `cm_svg --gpu`, `cm_sphere --gpu` and `cm_view`'s "on the GPU"
+checkbox trace the points on an NVIDIA card. The SVG and OBJ text is still written on the CPU, and the files
+are the same bytes as without `--gpu`. `-DCM_GPU=OFF` builds without CUDA.
+
 ## Using it from another CMake project
 
     add_subdirectory(path/to/circular-motions)

@@ -9,6 +9,7 @@ anything.
     cmake --build build -j
     ctest --test-dir build --output-on-failure
     ./build/tools/cm_svg -o out.svg "1:1 0.5:-7 0.25:17"
+    ./build/tools/cm_svg --gpu -o out.svg "1:1 0.5:-7 0.25:17"   # points traced with CUDA
 
 ## What this is for
 
@@ -35,7 +36,13 @@ I/O too.
     io/              cm_io (cm/io.hpp): the figures as files -- the epicycle SVG, the sphere's SVG
                      preview and OBJ, WriteFile. Depends on core/ only; built with the tools and
                      tests, never for a parent. The tools and cm_view all write through it.
+    gpu/             cm_gpu (cm/gpu.hpp): Trace on an NVIDIA card, CUDA C kernels in trace.cu,
+                     built --fmad=false so the points match core's. Without nvcc (or -DCM_GPU=OFF)
+                     it is none.cpp, a stub that says why. Like io/, never built for a parent.
+                     Only the points come from the GPU; io/ still writes the text. Behind
+                     cm_svg/cm_sphere --gpu and cm_view's "on the GPU".
     tests/           check.hpp is the whole framework; one main() per test, cm_add_test().
+                     test_gpu exits 77 (ctest SKIP) when there is no CUDA device.
     tools/           cm_svg: an epicycle as SVG (--colour). cm_sphere: a sphere curve as an SVG preview or OBJ.
                      cm_view: a sphere curve in 3D (the default) or an epicycle flat, in a
                      window, edited live, played (the pen moving, arms turning) and saved (SDL3 + epoxy;

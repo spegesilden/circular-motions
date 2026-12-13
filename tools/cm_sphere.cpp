@@ -1,8 +1,8 @@
 // Command-line front end for cm/sphere.hpp: a p/q curve on a sphere, as an SVG preview and/or an
 // OBJ polyline for a real 3D viewer (f3d, Blender).
 //
-//     cm_sphere --p 3 --q 7 [--tilt DEG] [--azimuth DEG] [--samples N] [--colour single|t|part] [-o out.svg]
-//               [--obj out.obj]
+//     cm_sphere --p 3 --q 7 [--tilt DEG] [--azimuth DEG] [--samples N] [--colour single|t|part] [--gpu]
+//               [-o out.svg] [--obj out.obj]
 //
 // The preview is orthographic. --tilt is how far the camera sits above the equator, so the north
 // pole leans toward the viewer: 0 looks at the equator edge on, 90 straight down the axis (then the
@@ -11,12 +11,15 @@
 // cm_view's saved previews carry, its camera's direction. The half
 // of the curve behind the sphere is dimmed. --colour is cm_svg's, with a part being one pass from
 // pole to pole (cm/colour.hpp); the OBJ has no colour. Writes the SVG to stdout when neither -o nor --obj is
-// given. Both files are cm::io's (cm/io.hpp), so cm_view saves the same bytes.
+// given. --gpu computes the points on the graphics card (cm/gpu.hpp, CUDA), once for both files,
+// and fails rather than falling back when there is none. Both files are cm::io's (cm/io.hpp), so cm_view saves the same bytes.
 
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
+#include "cm/gpu.hpp"
 #include "cm/io.hpp"
 #include "cm/sphere.hpp"
 
@@ -24,13 +27,14 @@ namespace {
 
 void Usage() {
   std::fprintf(stderr,
-               "usage: cm_sphere --p P --q Q [--tilt DEG] [--azimuth DEG] [--samples N] [--colour C]\n"
+               "usage: cm_sphere --p P --q Q [--tilt DEG] [--azimuth DEG] [--samples N] [--colour C] [--gpu]\n"
                "                 [-o FILE.svg] [--obj FILE.obj]\n"
                "P: pole-to-pole passes (whole, not 0), Q: windings around the axis (whole)\n"
                "--tilt: camera above the equator, 0 edge on .. 90 from above the north pole\n"
                "--azimuth: camera around the axis from +x, -90 (the default) looks from -y\n"
                "example: cm_sphere --p 3 --q 7 -o sphere.svg --obj sphere.obj\n"
                "--colour: single, t (hue along the curve) or part (a hue per pole-to-pole pass)\n"
+               "--gpu: compute the points on the graphics card (CUDA)\n"
                "defaults: --p 1 --q 12 --tilt 30 --azimuth -90 --samples 4000 --colour single\n");
 }
 
@@ -41,6 +45,7 @@ int main(int argc, char** argv) {
   cm::SphereCurve curve{1, 12, 1};
   long samples = 4000;
   double tilt = 30, azimuth = -90;
+  bool gpu = false;
   cm::Colouring colouring = cm::Colouring::kSingle;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -56,6 +61,7 @@ int main(int argc, char** argv) {
     else if (a == "--tilt") tilt = std::atof(value());
     else if (a == "--azimuth") azimuth = std::atof(value());
     else if (a == "--samples") samples = std::atol(value());
+    else if (a == "--gpu") gpu = true;
     else if (a == "--colour") {
       if (!cm::io::ParseColouring(value(), &colouring)) {
         Usage();
@@ -81,14 +87,25 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return false;
   };
-  if (!obj.empty() && !write(obj, cm::io::Obj(curve, n))) return 1;
+  // One trace for both files: the CPU's, or with --gpu the card's.
+  std::vector<cm::Vec3> points;
+  if (gpu) {
+    std::string error;
+    if (!cm::gpu::Trace(curve, n, &points, &error)) {
+      std::fprintf(stderr, "%s\n", error.c_str());
+      return 1;
+    }
+  } else {
+    points = cm::Trace(curve, n);
+  }
+  if (!obj.empty() && !write(obj, cm::io::Obj(curve, points))) return 1;
   if (!svg.empty() || obj.empty()) {
     cm::io::SphereSvg settings;
     settings.samples = n;
     settings.tilt = tilt;
     settings.azimuth = azimuth;
     settings.colouring = colouring;
-    const std::string text = cm::io::Svg(curve, settings);
+    const std::string text = cm::io::Svg(curve, points, settings);
     if (svg.empty())
       std::fwrite(text.data(), 1, text.size(), stdout);
     else if (!write(svg, text))

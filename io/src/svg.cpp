@@ -78,7 +78,9 @@ std::string Subpaths(const std::vector<Vec3>& pts, const std::vector<double>& sx
 
 }  // namespace
 
-std::string Svg(const Epicycle& e, const FlatSvg& s) {
+std::string Svg(const Epicycle& e, const FlatSvg& s) { return Svg(e, Trace(e, s.samples), s); }
+
+std::string Svg(const Epicycle& e, const std::vector<Vec2>& pts, const FlatSvg& s) {
   std::string out;
   // Fit the reach circle inside the canvas with a 5% margin; SVG's y axis points down, so flip it
   // to keep positive frequencies turning counter-clockwise on screen.
@@ -89,7 +91,6 @@ std::string Svg(const Epicycle& e, const FlatSvg& s) {
          "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%g\" height=\"%g\" "
          "viewBox=\"0 0 %g %g\">\n<rect width=\"100%%\" height=\"100%%\" fill=\"%s\"/>\n",
          s.size, s.size, s.size, s.size, bg);
-  const auto pts = Trace(e, s.samples);
   const auto point = [&](std::size_t i, bool first) {
     Append(out, "%s%.2f %.2f", first ? "M" : " L", half + pts[i].x * scale,
            half - pts[i].y * scale);
@@ -119,8 +120,9 @@ std::string Svg(const Epicycle& e, const FlatSvg& s) {
   return out;
 }
 
-std::string Svg(const SphereCurve& c, const SphereSvg& s) {
-  const auto pts = Trace(c, s.samples);
+std::string Svg(const SphereCurve& c, const SphereSvg& s) { return Svg(c, Trace(c, s.samples), s); }
+
+std::string Svg(const SphereCurve& c, const std::vector<Vec3>& pts, const SphereSvg& s) {
   // The camera at `azimuth` about the axis, raised by the tilt; z is up. At tilt 90 from -y the
   // screen axes are x and y, the same as the flat Svg's.
   double ce, se, ca, sa;

@@ -10,3 +10,5 @@ cm_add_test(test_epicycle)    # positions, closure, symmetry order, parsing, for
 cm_add_test(test_sphere)      # on the sphere, poles, closure, shadow = epicycle
 cm_add_test(test_colour)      # ks palette, hue along t, a part per lobe or pass
 cm_add_test(test_io cm_io)    # the SVG and OBJ writers, and WriteFile's overwrite policy
+cm_add_test(test_gpu cm_gpu cm_io)  # the GPU's trace = the CPU's; skipped without a CUDA device
+set_tests_properties(test_gpu PROPERTIES SKIP_RETURN_CODE 77)
