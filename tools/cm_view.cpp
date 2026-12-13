@@ -22,6 +22,10 @@
 // cursor. The wheel over a slider steps its value instead, a tenth as far with shift held.
 // Keys: space plays and pauses, f resets the camera (sphere) or fits (flat), tab switches mode,
 // q quits.
+//
+// "save" writes the whole figure through cm_io (cm/io.hpp), the same bytes cm_svg or cm_sphere
+// writes for the same settings: flat as an SVG, the sphere as cm_sphere's orthographic preview from
+// the camera's direction, or as an OBJ. An existing file is replaced only on a second click.
 
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
@@ -35,6 +39,7 @@
 
 #include "cm/colour.hpp"
 #include "cm/epicycle.hpp"
+#include "cm/io.hpp"
 #include "cm/sphere.hpp"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
@@ -151,6 +156,13 @@ struct App {
   cm::Colouring colouring = cm::Colouring::kAlongT;
 
   bool redraw = true;  ///< the vertex buffer is stale
+
+  /// The file "save" writes, its extension set by the button (.svg or .obj).
+  char save_path[512] = "circular-motions.svg";
+  /// The path just refused because something is there: saving it again replaces it.
+  std::string replace;
+  std::string saved;  ///< what the last save did, shown under the buttons
+  bool save_failed = false;
 };
 
 void SyncSpec(App& app) {
@@ -370,6 +382,91 @@ bool SliderInt(const char* label, int* v, int lo, int hi) {
   return changed;
 }
 
+/// `path` with its extension (if any, after the last '/') replaced by `ext`, e.g. ".obj".
+std::string WithExtension(const std::string& path, const char* ext) {
+  const std::size_t slash = path.find_last_of('/');
+  const std::size_t dot = path.find_last_of('.');
+  const bool has = dot != std::string::npos && (slash == std::string::npos || dot > slash + 1);
+  return (has ? path.substr(0, dot) : path) + ext;
+}
+
+/// --colour's name for a colouring, for the tooltips that give the matching command.
+const char* ColourName(cm::Colouring c) {
+  return c == cm::Colouring::kAlongT ? "t" : c == cm::Colouring::kPerPart ? "part" : "single";
+}
+
+/// Writes the whole figure (not the part drawn so far) to `path`, refusing to replace a file
+/// unless it is the one refused last time.
+void Save(App& app, const std::string& path, bool obj) {
+  std::string text;
+  const auto n = static_cast<std::size_t>(app.samples);
+  if (app.mode == Mode::kFlat) {
+    cm::io::FlatSvg s;
+    s.samples = n;
+    s.colouring = app.colouring;
+    text = cm::io::Svg(app.figure, s);
+  } else if (obj) {
+    text = cm::io::Obj(app.curve, n);
+  } else {
+    cm::io::SphereSvg s;
+    s.samples = n;
+    s.colouring = app.colouring;
+    s.tilt = app.camera.elevation * 180 / kPi;
+    s.azimuth = app.camera.azimuth * 180 / kPi;
+    text = cm::io::Svg(app.curve, s);
+  }
+  const auto overwrite = path == app.replace ? cm::io::Overwrite::kAllow : cm::io::Overwrite::kRefuse;
+  std::string error;
+  switch (cm::io::WriteFile(path, text, overwrite, &error)) {
+    case cm::io::Written::kOk:
+      app.saved = (overwrite == cm::io::Overwrite::kAllow ? "replaced " : "saved ") + path;
+      app.save_failed = false;
+      app.replace.clear();
+      break;
+    case cm::io::Written::kExists:
+      app.saved = path + " exists: save again to replace it";
+      app.save_failed = true;
+      app.replace = path;
+      break;
+    case cm::io::Written::kFailed:
+      app.saved = error;
+      app.save_failed = true;
+      app.replace.clear();
+      break;
+  }
+}
+
+/// The "save" section: a file name and a button per format the mode has.
+void SaveSection(App& app) {
+  ImGui::SeparatorText("save");
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::InputText("##save_path", app.save_path, sizeof app.save_path)) app.replace.clear();
+  ImGui::SetItemTooltip("relative to the directory cm_view was started in");
+  const std::string path = app.save_path;
+  const bool flat = app.mode == Mode::kFlat;
+  ImGui::BeginDisabled(path.empty() || (flat && !(cm::Reach(app.figure) > 0)));
+  if (ImGui::Button("save SVG")) Save(app, WithExtension(path, ".svg"), false);
+  if (flat) {
+    ImGui::SetItemTooltip("the whole figure, as cm_svg --samples %d --colour %s \"%s\"",
+                          app.samples, ColourName(app.colouring), cm::Format(app.figure).c_str());
+  } else {
+    ImGui::SetItemTooltip("cm_sphere's preview from the camera's direction (orthographic):\n"
+                          "cm_sphere --p %d --q %d --tilt %.1f --azimuth %.1f --samples %d --colour %s",
+                          app.curve.p, app.curve.q, app.camera.elevation * 180 / kPi,
+                          app.camera.azimuth * 180 / kPi, app.samples, ColourName(app.colouring));
+    ImGui::SameLine();
+    if (ImGui::Button("save OBJ")) Save(app, WithExtension(path, ".obj"), true);
+    ImGui::SetItemTooltip("the curve as a polyline, for f3d or Blender; no colour");
+  }
+  ImGui::EndDisabled();
+  if (!app.saved.empty()) {
+    const ImVec4 colour = app.save_failed ? ImVec4(1, 0.5f, 0.4f, 1) : ImVec4(0.6f, 0.9f, 0.6f, 1);
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(colour, "%s", app.saved.c_str());
+    ImGui::PopTextWrapPos();
+  }
+}
+
 /// Space and the play button: from the still figure (t = 1) playing starts at the beginning.
 void PlayPause(App& app) {
   app.playing = !app.playing;
@@ -432,6 +529,8 @@ bool Controls(App& app) {
       app.fit_next = true;
       changed = true;
     }
+    SaveSection(app);
+    ImGui::Separator();
     ImGui::TextDisabled("drag to orbit, wheel to zoom, f reset view");
     ImGui::TextDisabled("space play/pause, tab flat/sphere, q quit");
     ImGui::TextDisabled("wheel over a slider steps it");
@@ -510,6 +609,8 @@ bool Controls(App& app) {
   else
     ImGui::Text("symmetry: %d-fold", order);
   ImGui::Text("reach: %.4g", cm::Reach(app.figure));
+  SaveSection(app);
+  ImGui::Separator();
   ImGui::TextDisabled("drag to pan, wheel to zoom, f fit");
   ImGui::TextDisabled("space play/pause, tab flat/sphere, q quit");
   ImGui::TextDisabled("wheel over a slider steps it, shift for finer");

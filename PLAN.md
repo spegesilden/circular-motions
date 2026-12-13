@@ -133,7 +133,7 @@ Epicycles are best shown moving: the arms turning, the pen leaving its line behi
   Fitting uses the whole figure, so the view holds still while the pen moves. In sphere mode the
   checkbox is "show pen": there are no arms there.
 
-## Stage 8 — saving
+## Stage 8 — saving (done)
 
 - The SVG writing moves from `tools/cm_svg.cpp` into a small `io/` library (`cm_io`), as
   torus-viewer has. `core/` still does no I/O. `cm_svg` and `cm_view` both link it, so a saved
@@ -142,6 +142,22 @@ Epicycles are best shown moving: the arms turning, the pen leaving its line behi
   if at all.
 - `cm_sphere`'s SVG and OBJ writers move there too, and the viewer saves either one in sphere mode.
 - A test renders a fixed spec through `cm_io` and checks the output.
+- As built: `io/` is `cm_io` / `cm::io` (`cm/io.hpp`), added only when tools or tests are built,
+  so a parent still gets `cm::core` alone. The writers return text (`Svg(Epicycle, FlatSvg)`,
+  `Svg(SphereCurve, SphereSvg)`, `Obj`) and `WriteFile` is the one `fopen`, with torus-viewer's
+  `Overwrite {kRefuse, kAllow}` (refusal via `"wbx"`, so there is no check-then-write race).
+  `colour_runs.hpp` moved in as a private header; `ParseColouring` is public. `cm_svg` and
+  `cm_sphere` keep `-o`'s replacing and write the same bytes as before (checked against saved
+  outputs for every option); `cm_sphere` gained `--azimuth` (default -90, its old camera on -y).
+- `cm_view`'s "save" section: one file name, "save SVG" in both modes, "save OBJ" on the sphere,
+  each setting the extension. It writes the whole figure at the window's samples and colouring;
+  the sphere's SVG is cm_sphere's orthographic preview from the camera's tilt and azimuth (the
+  window is perspective, so it is close, not identical). An existing file is refused, and a
+  second click replaces it. The tooltips give the matching cm_svg / cm_sphere command.
+- `test_io`: the flat SVG exactly for a four-sample circle; light colours; runs per part close
+  the figure; 360 runs along t; the sphere from above the pole draws its Shadow's points; the
+  azimuth wraps; the OBJ's header, vertices on the sphere and closing line; WriteFile refuses,
+  replaces, and reports a missing directory.
 
 ## Stage 9 — decoration
 

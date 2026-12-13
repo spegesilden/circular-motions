@@ -7,7 +7,8 @@
 // clockwise), optional starting phase in turns. Light line on black by default (--light for dark
 // on white, for print). --colour t turns the hue once around the curve, --colour part gives each
 // lobe of the symmetry its own hue (cm/colour.hpp, koch-sierpinski's palette); single is one colour
-// and the default. Writes to stdout without -o.
+// and the default. Writes to stdout without -o. The SVG itself is cm::io::Svg's, so cm_view saves
+// the same bytes.
 
 #include <cctype>
 #include <cstdio>
@@ -15,7 +16,7 @@
 #include <string>
 
 #include "cm/epicycle.hpp"
-#include "colour_runs.hpp"
+#include "cm/io.hpp"
 
 namespace {
 
@@ -50,7 +51,7 @@ int main(int argc, char** argv) {
     else if (a == "--stroke") stroke = std::atof(value());
     else if (a == "--light") light = true;
     else if (a == "--colour") {
-      if (!cm::tools::ParseColouring(value(), &colouring)) {
+      if (!cm::io::ParseColouring(value(), &colouring)) {
         Usage();
         return 2;
       }
@@ -76,46 +77,21 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  FILE* f = out.empty() ? stdout : std::fopen(out.c_str(), "w");
-  if (!f) {
-    std::perror(out.c_str());
+  cm::io::FlatSvg settings;
+  settings.samples = static_cast<std::size_t>(samples);
+  settings.size = size;
+  settings.stroke = stroke;
+  settings.light = light;
+  settings.colouring = colouring;
+  const std::string svg = cm::io::Svg(*e, settings);
+  if (out.empty()) {
+    std::fwrite(svg.data(), 1, svg.size(), stdout);
+    return 0;
+  }
+  std::string error;
+  if (cm::io::WriteFile(out, svg, cm::io::Overwrite::kAllow, &error) != cm::io::Written::kOk) {
+    std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
   }
-  // Fit the reach circle inside the canvas with a 5% margin; SVG's y axis points down, so flip it
-  // to keep positive frequencies turning counter-clockwise on screen.
-  const double half = size / 2, scale = half * 0.95 / reach;
-  const char* bg = light ? "#ffffff" : "#000000";
-  const char* fg = light ? "#111111" : "#f2f2f2";
-  std::fprintf(f,
-               "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%g\" height=\"%g\" "
-               "viewBox=\"0 0 %g %g\">\n<rect width=\"100%%\" height=\"100%%\" fill=\"%s\"/>\n",
-               size, size, size, size, bg);
-  const auto pts = cm::Trace(*e, static_cast<std::size_t>(samples));
-  const auto point = [&](std::size_t i, bool first) {
-    std::fprintf(f, "%s%.2f %.2f", first ? "M" : " L", half + pts[i].x * scale,
-                 half - pts[i].y * scale);
-  };
-  if (colouring == cm::Colouring::kSingle) {
-    // One closed path, as before colour existed: the same bytes for the same spec.
-    std::fprintf(f,
-                 "<path fill=\"none\" stroke=\"%s\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
-                 "d=\"",
-                 fg, stroke);
-    for (std::size_t i = 0; i < pts.size(); i++) point(i, i == 0);
-    std::fprintf(f, " Z\"/>\n</svg>\n");
-  } else {
-    // A path per run of one colour. Round caps hide the joins between runs. The palette is for a
-    // dark ground; on --light it is the same hues, which still read on white.
-    std::fprintf(f, "<g fill=\"none\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
-                 "stroke-linecap=\"round\">\n", stroke);
-    const cm::Rgb none{};
-    for (const auto& run : cm::tools::ColourRuns(colouring, cm::Parts(*e), pts.size(), none)) {
-      std::fprintf(f, "<path stroke=\"%s\" d=\"", cm::tools::Hex(run.colour).c_str());
-      for (std::size_t i = run.first; i <= run.last; i++) point(i % pts.size(), i == run.first);
-      std::fprintf(f, "\"/>\n");
-    }
-    std::fprintf(f, "</g>\n</svg>\n");
-  }
-  if (f != stdout) std::fclose(f);
   return 0;
 }

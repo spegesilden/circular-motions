@@ -20,7 +20,8 @@ same C++ standard and flags, same layout, same test framework.
 
 **`core/` must be free of windowing, graphics and file I/O.** No GL, no window handle, no `fstream`.
 It is what every test links directly and what a parent project links into its own rules -- a
-dependency here becomes a dependency there. Tools and tests may do file I/O.
+dependency here becomes a dependency there. Files are written in `io/`; tools and tests may do file
+I/O too.
 
 ## Layout
 
@@ -31,9 +32,13 @@ dependency here becomes a dependency there. Tools and tests may do file I/O.
                      sphere.hpp: p/q curves on a sphere. colour.hpp: koch-sierpinski's palette
                      along a figure, as arithmetic on t.
       src/
+    io/              cm_io (cm/io.hpp): the figures as files -- the epicycle SVG, the sphere's SVG
+                     preview and OBJ, WriteFile. Depends on core/ only; built with the tools and
+                     tests, never for a parent. The tools and cm_view all write through it.
     tests/           check.hpp is the whole framework; one main() per test, cm_add_test().
     tools/           cm_svg: an epicycle as SVG (--colour). cm_sphere: a sphere curve as an SVG preview or OBJ.
                      cm_view: a sphere curve in 3D (the default) or an epicycle flat, in a
-                     window, edited live and played (the pen moving, arms turning) (SDL3 + epoxy; skipped without).
+                     window, edited live, played (the pen moving, arms turning) and saved (SDL3 + epoxy;
+                     skipped without).
     third_party/     Dear ImGui, byte for byte from koch-sierpinski, for cm_view only (README.md).
     docs/            example output.

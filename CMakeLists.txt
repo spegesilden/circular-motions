@@ -23,6 +23,11 @@ option(CM_BUILD_TOOLS "Build the circular-motions command-line tools" ${CM_TOP_L
 
 add_subdirectory(core)
 
+# The figures as files, for the tools and tests; a parent project does not get it.
+if(CM_BUILD_TOOLS OR CM_BUILD_TESTS)
+  add_subdirectory(io)
+endif()
+
 if(CM_BUILD_TOOLS)
   add_subdirectory(tools)
 endif()

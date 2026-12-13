@@ -1,8 +1,8 @@
 #pragma once
 
-// What cm_svg and cm_sphere share to write a coloured line as SVG, which gives a path one stroke:
-// the closed trace cut into runs of segments of one colour, each its own path. Header-only, for the
-// tools; core/ says which hue a point gets (cm/colour.hpp) and nothing about SVG.
+// What the two SVG writers share to draw a coloured line, since SVG gives a path one stroke: the
+// closed trace cut into runs of segments of one colour, each its own path. Private to io/; core/
+// says which hue a point gets (cm/colour.hpp) and nothing about SVG.
 
 #include <cmath>
 #include <cstddef>
@@ -12,7 +12,7 @@
 
 #include "cm/colour.hpp"
 
-namespace cm::tools {
+namespace cm::io {
 
 /// Segments first .. last - 1, where segment i runs from point i to point i + 1 (wrapping to 0).
 struct Run {
@@ -50,13 +50,4 @@ inline std::string Hex(Rgb c) {
   return buf;
 }
 
-/// --colour's values: single, t (hue along t), part (a hue per lobe or pass).
-inline bool ParseColouring(const std::string& s, Colouring* out) {
-  if (s == "single") *out = Colouring::kSingle;
-  else if (s == "t") *out = Colouring::kAlongT;
-  else if (s == "part") *out = Colouring::kPerPart;
-  else return false;
-  return true;
-}
-
-}  // namespace cm::tools
+}  // namespace cm::io
