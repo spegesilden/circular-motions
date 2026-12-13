@@ -1,9 +1,18 @@
 // The SVG writers, moved here from cm_svg and cm_sphere unchanged in what they write.
+//
+// The path data is most of the time and nearly all of the bytes, and each point's text depends on
+// that point alone, so it is written in pieces on every core (Pieces) and joined in order: the
+// same bytes as one thread would write.
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <exception>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "cm/io.hpp"
@@ -51,27 +60,105 @@ void CosSin(double degrees, double* c, double* s) {
 
 double Dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
-/// The SVG path data of the segments i -> i+1 (wrapping), for i in [first, last), whose midpoint
-/// is on the wanted side of the sphere: a run of such segments is one subpath.
-std::string Subpaths(const std::vector<Vec3>& pts, const std::vector<double>& sx,
-                     const std::vector<double>& sy, Vec3 eye, bool front, std::size_t first,
-                     std::size_t last) {
-  std::string d;
-  bool open = false;
+/// Points (or segments) a piece holds: enough that a thread's start-up is small beside it.
+constexpr std::size_t kPiece = 16384;
+
+/// A stretch [first, last) of a path's points or segments, cut to at most kPiece. `start` is
+/// where its path starts, which a piece needs to know whether it begins the path.
+struct Piece {
+  std::size_t first, last, start;
+};
+
+/// [first, last) cut into pieces, onto the end of `pieces`.
+void Cut(std::size_t first, std::size_t last, std::size_t start, std::vector<Piece>* pieces) {
+  for (std::size_t a = first; a < last; a += kPiece)
+    pieces->push_back({a, std::min(last, a + kPiece), start});
+}
+
+/// format(piece, &text) for every piece, each into its own string, returned in order. On every
+/// core when there are at least two pieces; each thread writes only the strings it takes, so the
+/// result is the same as one thread's. An exception in any thread is rethrown here.
+template <typename Format>
+std::vector<std::string> Pieces(const std::vector<Piece>& pieces, Format format) {
+  std::vector<std::string> text(pieces.size());
+  const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+  const std::size_t threads = std::min<std::size_t>(cores, pieces.size());
+  if (threads <= 1) {
+    for (std::size_t k = 0; k < pieces.size(); k++) format(pieces[k], &text[k]);
+    return text;
+  }
+  std::atomic<std::size_t> next{0};
+  std::mutex failing;
+  std::exception_ptr failed;
+  const auto work = [&] {
+    try {
+      for (std::size_t k; (k = next++) < pieces.size();) format(pieces[k], &text[k]);
+    } catch (...) {
+      const std::lock_guard<std::mutex> lock(failing);
+      if (!failed) failed = std::current_exception();
+      next = pieces.size();  // the others stop at their next piece
+    }
+  };
+  std::vector<std::thread> pool;
+  pool.reserve(threads - 1);
+  try {
+    for (std::size_t t = 1; t < threads; t++) pool.emplace_back(work);
+  } catch (...) {
+    // No more threads to be had: this one and those already started do the rest.
+  }
+  work();
+  for (std::thread& t : pool) t.join();
+  if (failed) std::rethrow_exception(failed);
+  return text;
+}
+
+/// The SVG path data of the segments i -> i+1 (wrapping), for i in [first, last) of a run that
+/// starts at `start`, whose midpoint is on the wanted side of the sphere: a stretch of such
+/// segments is one subpath. Every subpath begins " M"; the run's first one loses its space when
+/// the pieces are joined (Subpaths).
+void SubpathPiece(const std::vector<Vec3>& pts, const std::vector<double>& sx,
+                  const std::vector<double>& sy, Vec3 eye, bool front, const Piece& piece,
+                  std::string* d) {
   const std::size_t n = pts.size();
-  for (std::size_t i = first; i < last; i++) {
+  const auto shown = [&](std::size_t i) {
     const std::size_t j = (i + 1) % n;
     const Vec3 mid{(pts[i].x + pts[j].x) / 2, (pts[i].y + pts[j].y) / 2,
                    (pts[i].z + pts[j].z) / 2};
-    if ((Dot(mid, eye) >= 0) != front) {
+    return (Dot(mid, eye) >= 0) == front;
+  };
+  // Open if the segment before this piece, in the same run, was drawn.
+  bool open = piece.first > piece.start && shown(piece.first - 1);
+  for (std::size_t i = piece.first; i < piece.last; i++) {
+    if (!shown(i)) {
       open = false;
       continue;
     }
     if (!open) {
-      Append(d, "%sM%.2f %.2f", d.empty() ? "" : " ", sx[i], sy[i]);
+      Append(*d, " M%.2f %.2f", sx[i], sy[i]);
       open = true;
     }
-    Append(d, " L%.2f %.2f", sx[j], sy[j]);
+    Append(*d, " L%.2f %.2f", sx[(i + 1) % n], sy[(i + 1) % n]);
+  }
+}
+
+/// The path data of every run, on the wanted side, as SubpathPiece for each run whole.
+std::vector<std::string> Subpaths(const std::vector<Vec3>& pts, const std::vector<double>& sx,
+                                  const std::vector<double>& sy, Vec3 eye, bool front,
+                                  const std::vector<Run>& runs) {
+  std::vector<Piece> pieces;
+  std::vector<std::size_t> begins;  // the run's first piece
+  for (const Run& run : runs) {
+    begins.push_back(pieces.size());
+    Cut(run.first, run.last, run.first, &pieces);
+  }
+  begins.push_back(pieces.size());
+  const auto text = Pieces(pieces, [&](const Piece& piece, std::string* d) {
+    SubpathPiece(pts, sx, sy, eye, front, piece, d);
+  });
+  std::vector<std::string> d(runs.size());
+  for (std::size_t r = 0; r < runs.size(); r++) {
+    for (std::size_t k = begins[r]; k < begins[r + 1]; k++) d[r] += text[k];
+    if (!d[r].empty()) d[r].erase(0, 1);  // "M", not " M", to begin the path data
   }
   return d;
 }
@@ -91,9 +178,15 @@ std::string Svg(const Epicycle& e, const std::vector<Vec2>& pts, const FlatSvg& 
          "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%g\" height=\"%g\" "
          "viewBox=\"0 0 %g %g\">\n<rect width=\"100%%\" height=\"100%%\" fill=\"%s\"/>\n",
          s.size, s.size, s.size, s.size, bg);
-  const auto point = [&](std::size_t i, bool first) {
-    Append(out, "%s%.2f %.2f", first ? "M" : " L", half + pts[i].x * scale,
-           half - pts[i].y * scale);
+  // The points of each path, `i` from piece.first to piece.last, the point i % n: "M" where the
+  // path starts, " L" after.
+  const std::size_t n = pts.size();
+  const auto points = [&](const std::vector<Piece>& pieces) {
+    return Pieces(pieces, [&](const Piece& piece, std::string* text) {
+      for (std::size_t i = piece.first; i < piece.last; i++)
+        Append(*text, "%s%.2f %.2f", i == piece.start ? "M" : " L", half + pts[i % n].x * scale,
+               half - pts[i % n].y * scale);
+    });
   };
   if (s.colouring == Colouring::kSingle) {
     // One closed path, as before colour existed: the same bytes for the same spec.
@@ -101,19 +194,31 @@ std::string Svg(const Epicycle& e, const std::vector<Vec2>& pts, const FlatSvg& 
            "<path fill=\"none\" stroke=\"%s\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
            "d=\"",
            fg, s.stroke);
-    for (std::size_t i = 0; i < pts.size(); i++) point(i, i == 0);
+    std::vector<Piece> pieces;
+    Cut(0, n, 0, &pieces);
+    for (const std::string& text : points(pieces)) out += text;
     out += " Z\"/>\n</svg>\n";
     return out;
   }
-  // A path per run of one colour. Round caps hide the joins between runs. The palette is for a
-  // dark ground; on light it is the same hues, which still read on white.
+  // A path per run of one colour, its points first to last inclusive (the run's segments' ends).
+  // Round caps hide the joins between runs. The palette is for a dark ground; on light it is the
+  // same hues, which still read on white.
   Append(out,
          "<g fill=\"none\" stroke-width=\"%g\" stroke-linejoin=\"round\" "
          "stroke-linecap=\"round\">\n",
          s.stroke);
-  for (const auto& run : ColourRuns(s.colouring, Parts(e), pts.size(), Rgb{})) {
-    Append(out, "<path stroke=\"%s\" d=\"", Hex(run.colour).c_str());
-    for (std::size_t i = run.first; i <= run.last; i++) point(i % pts.size(), i == run.first);
+  const auto runs = ColourRuns(s.colouring, Parts(e), n, Rgb{});
+  std::vector<Piece> pieces;
+  std::vector<std::size_t> begins;  // the run's first piece
+  for (const Run& run : runs) {
+    begins.push_back(pieces.size());
+    Cut(run.first, run.last + 1, run.first, &pieces);
+  }
+  begins.push_back(pieces.size());
+  const auto text = points(pieces);
+  for (std::size_t r = 0; r < runs.size(); r++) {
+    Append(out, "<path stroke=\"%s\" d=\"", Hex(runs[r].colour).c_str());
+    for (std::size_t k = begins[r]; k < begins[r + 1]; k++) out += text[k];
     out += "\"/>\n";
   }
   out += "</g>\n</svg>\n";
@@ -151,11 +256,12 @@ std::string Svg(const SphereCurve& c, const std::vector<Vec3>& pts, const Sphere
   // colour (one run, #f2f2f2, for kSingle), and within it a subpath per stretch on one side.
   const auto runs = ColourRuns(s.colouring, Parts(c), pts.size(), {0.95, 0.95, 0.95});
   const auto paths = [&](bool front, const char* extra) {
-    for (const auto& run : runs) {
-      const std::string d = Subpaths(pts, sx, sy, eye, front, run.first, run.last);
-      if (runs.size() > 1 && d.empty()) continue;  // this run is all on the other side
-      Append(out, "<path stroke=\"%s\"%s stroke-width=\"1\" d=\"", Hex(run.colour).c_str(), extra);
-      out += d;
+    const auto d = Subpaths(pts, sx, sy, eye, front, runs);
+    for (std::size_t r = 0; r < runs.size(); r++) {
+      if (runs.size() > 1 && d[r].empty()) continue;  // this run is all on the other side
+      Append(out, "<path stroke=\"%s\"%s stroke-width=\"1\" d=\"", Hex(runs[r].colour).c_str(),
+             extra);
+      out += d[r];
       out += "\"/>\n";
     }
   };

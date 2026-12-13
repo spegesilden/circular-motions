@@ -10,3 +10,6 @@ add_library(cm::io ALIAS cm_io)
 target_include_directories(cm_io PUBLIC include)
 target_link_libraries(cm_io PUBLIC cm_core)
 target_compile_options(cm_io PRIVATE -Wall -Wextra -Wpedantic -Wunused-const-variable)
+# The SVG writers format the path data on every core (src/svg.cpp).
+find_package(Threads REQUIRED)
+target_link_libraries(cm_io PRIVATE Threads::Threads)
