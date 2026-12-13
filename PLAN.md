@@ -165,7 +165,15 @@ Kept open until stages 3–8 are in use. Candidates: presets (rosettes, stars, n
 width, light/dark background matching `cm_svg --light` (with a darker palette for it; stage 6a's is
 for a dark ground). Colour is stage 6a.
 
-## Stage 10 — on the song, in torus-viewer
+## Stage 10 — on the song, in torus-viewer (started: torus-viewer stage 90)
+
+**Where it stands.** Built in torus-viewer as its stage 90, which has the detail: the build link,
+the figure (an epicycle, or a sphere curve through its `Shadow`) on the torus by koch-sierpinski's
+conformal map, the pen as its growth, the four song toggles through torus-viewer's own figure
+functions, `cm::ColourAt` for colour, and a `circular_motions` configuration section. It is a
+window of its own (Shift+C) rather than a kind inside the ks figure's panel, which the plan below
+first said: the ks panel's model, keyframes and walks are ks-specific throughout. Still to come,
+as stages of torus-viewer's: a keyframe holding a cm figure, and the walks drawing one.
 
 Asked for: "I want to fit musically, as in koch-sierpinski". koch-sierpinski has no music of its
 own: its figures follow a song **inside torus-viewer** (its stages 79–88), and the user chose the same
