@@ -172,7 +172,10 @@ the figure (an epicycle, or a sphere curve through its `Shadow`) on the torus by
 conformal map, the pen as its growth, the four song toggles through torus-viewer's own figure
 functions, `cm::ColourAt` for colour, and a `circular_motions` configuration section. It is a
 window of its own (Shift+C) rather than a kind inside the ks figure's panel, which the plan below
-first said: the ks panel's model, keyframes and walks are ks-specific throughout. Still to come,
+first said: the ks panel's model, keyframes and walks are ks-specific throughout. Since torus-viewer's
+stage 91 a sphere curve is no longer its Shadow on the torus: a sphere replaces the torus and the
+curve is fitted to it in the vertex shader (GLSL there, not this repo's CUDA gpu/, which a parent
+never builds), so the pen and the song's copies are uniforms. Still to come,
 as stages of torus-viewer's: a keyframe holding a cm figure, and the walks drawing one.
 
 Asked for: "I want to fit musically, as in koch-sierpinski". koch-sierpinski has no music of its
