@@ -178,8 +178,11 @@ curve is fitted to it in the vertex shader (GLSL there, not this repo's CUDA gpu
 never builds), so the pen and the song's copies are uniforms. Since its stage 92 the epicycle on
 the torus is fitted there on the GPU as well, beside the ks figure: the flat trace is uploaded once
 and each copy is an instance the vertex shader maps by koch-sierpinski's conformal arithmetic, so the
-song's copies and a radius sweep move no geometry; the pen's partial trace is still cut on the CPU
-as it moves. Still to come,
+song's copies and a radius sweep move no geometry. Since its stage 93 the pen moves none either:
+the whole closed curve is uploaded once, each vertex with its t, and the pen draws a prefix of it,
+the shader clamping every vertex past the pen onto `cm::Position(e, tau)` -- so the drawn curve
+ends at the pen as `Trace(e, samples, t_end)` does, differing only inside the pen's own sample
+segment (along the chord to the next sample, in that segment's whole colour). Still to come,
 as stages of torus-viewer's: a keyframe holding a cm figure, and the walks drawing one.
 
 Asked for: "I want to fit musically, as in koch-sierpinski". koch-sierpinski has no music of its
