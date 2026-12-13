@@ -27,16 +27,22 @@
 // writes for the same settings: flat as an SVG, the sphere as cm_sphere's orthographic preview from
 // the camera's direction, or as an OBJ. An existing file is replaced only on a second click.
 // "on the GPU" makes the saved file's points on the graphics card (cm/gpu.hpp, CUDA), as the
-// tools' --gpu; the picture on screen is always the CPU's trace.
+// tools' --gpu; the picture on screen is always the CPU's trace. It is off by default: the CPU
+// saves. CUDA starts on a thread of its own at launch (cm::gpu::Warm), so the first save on the GPU
+// doesn't wait the ~100 ms that costs; the box is greyed out until it has.
 
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "cm/colour.hpp"
@@ -166,11 +172,26 @@ struct App {
   std::string replace;
   std::string saved;  ///< what the last save did, shown under the buttons
   bool save_failed = false;
-  /// Save's points from the graphics card. `gpu` is the card's name, or why there is none.
+  /// Save's points from the graphics card, off by default. `gpu` is the card's name, or why
+  /// there is none; both are known once `gpu_starting` is done (PollGpu).
   bool save_on_gpu = false;
-  std::string gpu;  // before have_gpu, which writes it
-  bool have_gpu = cm::gpu::Available(&gpu);
+  bool have_gpu = false;
+  std::string gpu = "starting CUDA...";
+  /// cm::gpu::Warm, run at launch off the main thread: the card's name or why not, and whether.
+  std::future<std::pair<bool, std::string>> gpu_starting = std::async(std::launch::async, [] {
+    std::string about;
+    const bool ok = cm::gpu::Warm(&about);
+    return std::make_pair(ok, about);
+  });
 };
+
+/// Takes Warm's answer once it is in, without waiting for it.
+void PollGpu(App& app) {
+  if (!app.gpu_starting.valid() ||
+      app.gpu_starting.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  std::tie(app.have_gpu, app.gpu) = app.gpu_starting.get();
+}
 
 void SyncSpec(App& app) {
   std::snprintf(app.spec, sizeof app.spec, "%s", cm::Format(app.figure).c_str());
@@ -477,6 +498,7 @@ void SaveSection(App& app) {
     ImGui::SetItemTooltip("the curve as a polyline, for f3d or Blender; no colour");
   }
   ImGui::EndDisabled();
+  PollGpu(app);
   ImGui::BeginDisabled(!app.have_gpu);
   ImGui::Checkbox("on the GPU", &app.save_on_gpu);
   ImGui::EndDisabled();

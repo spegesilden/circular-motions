@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,11 @@ int main() {
     return 77;
   }
   std::printf("on %s\n", about.c_str());
+
+  // Warm: ready, on a thread of its own as cm_view runs it, naming the same card.
+  std::string warm;
+  CHECK(std::async(std::launch::async, [&] { return cm::gpu::Warm(&warm); }).get());
+  CHECK(warm == about);
 
   const auto rose = *cm::Parse("1:1 0.5:-7 0.25:17");
   FlatMatches(rose, 4000);

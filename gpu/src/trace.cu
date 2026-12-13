@@ -123,6 +123,19 @@ bool Available(std::string* about) {
   return true;
 }
 
+bool Warm(std::string* about) {
+  if (!Available(about)) return false;
+  std::vector<Vec2> flat;
+  std::vector<Vec3> sphere;
+  std::string error;
+  if (!Trace(Epicycle{{Arm{1, 1, 0}}}, 1, &flat, &error) ||
+      !Trace(SphereCurve{}, 1, &sphere, &error)) {
+    if (about) *about = error;
+    return false;
+  }
+  return true;
+}
+
 bool Trace(const Epicycle& e, std::size_t samples, std::vector<Vec2>* out, std::string* error) {
   out->assign(samples, Vec2{});
   if (samples == 0) return true;

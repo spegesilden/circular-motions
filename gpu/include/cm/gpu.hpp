@@ -25,6 +25,12 @@ namespace cm::gpu {
 /// Whether there is a CUDA device to trace on. `*about` (when given) gets its name, or why not.
 bool Available(std::string* about = nullptr);
 
+/// Available(about), then the GPU made ready to trace: CUDA's context created and both kernels
+/// loaded, by tracing one sample of each. That costs about 100 ms once per process, which the
+/// first Trace would otherwise pay. For a program that can do it early, on a thread of its own
+/// (cm_view does, at launch). False, with `*about` saying why, when there is no GPU to use.
+bool Warm(std::string* about = nullptr);
+
 /// Trace(e, samples) on the GPU, into `*out`. False, with `*error` saying why, when it cannot be.
 bool Trace(const Epicycle& e, std::size_t samples, std::vector<Vec2>* out,
            std::string* error = nullptr);

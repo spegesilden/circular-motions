@@ -13,6 +13,8 @@ bool Available(std::string* about) {
   return false;
 }
 
+bool Warm(std::string* about) { return Available(about); }
+
 bool Trace(const Epicycle&, std::size_t, std::vector<Vec2>* out, std::string* error) {
   out->clear();
   if (error) *error = kWhy;
